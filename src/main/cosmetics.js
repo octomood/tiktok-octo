@@ -508,6 +508,29 @@ function frameInjectionScript(documentCss, shadowCss) {
     if (style.textContent !== css) style.textContent = css;
   };
 
+  // Служебные скрытые/0x0 about:blank-фреймы (Garfish/IM-SDK песочницы на /messages)
+  // не имеют видимого UI: не трогаем их <head> и Element.prototype.attachShadow.
+  try {
+    const fe = window.frameElement;
+    if (fe) {
+      const parentWin = fe.ownerDocument && fe.ownerDocument.defaultView;
+      const fst = parentWin ? parentWin.getComputedStyle(fe) : getComputedStyle(fe);
+      const fr = fe.getBoundingClientRect();
+      const hiddenFrame = fst && (fst.display === 'none' || fst.visibility === 'hidden');
+      const tinyAboutFrame = fr.width < 20 && fr.height < 20 && /^about:/i.test(location.href);
+      if (hiddenFrame || tinyAboutFrame) {
+        if (window.__octoFrameCssObserver) {
+          window.__octoFrameCssObserver.disconnect();
+          delete window.__octoFrameCssObserver;
+        }
+        install(document, '', DOC_ID);
+        return;
+      }
+    }
+  } catch {
+    // Кросс-доменный iframe: доступа к frameElement нет, продолжаем инъекцию как обычно.
+  }
+
   install(document, DOC_CSS, DOC_ID);
 
   // В подфреймах (Studio, Business Suite) SPA иногда пересоздаёт <head> или
@@ -597,21 +620,69 @@ function resolveValue(value) {
 }
 
 const NATIVE_NAV_MARK = 'data-octo-native-sidenav';
+const NATIVE_NAV_FLUSH_MARK = 'data-octo-native-nav-flush';
+const NATIVE_NAV_WIDE_MARK = 'data-octo-native-nav-wide';
+const NATIVE_NAV_POS_MARK = 'data-octo-native-nav-pos';
+const NATIVE_NAV_GRID_MARK = 'data-octo-native-nav-grid';
 
 // Нативное левое меню TikTok скрываем полностью — его заменяет собственное
 // боковое меню приложения. DOM-элементы остаются в странице, чтобы SPA-переходы
-// и определение профиля продолжали работать.
+// и определение профиля продолжали работать. Помимо самого меню убираем его
+// обёртки, пустые левые распорки, мёртвые колонки grid и левые отступы ленты.
+const NATIVE_NAV_CHAT_GUARD_CSS =
+  '[data-octo-md3-chat-layout], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i], [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="IMProvider" i]';
+
 const NATIVE_NAV_HIDE_CSS = `
-  [class*="DivSideNavContainer"],
-  [class*="SideNavContainer"],
+  :is(
+    [class*="DivSideNavContainer"],
+    [class*="SideNavContainer"],
+    [class*="DivSideNavPlaceholder"],
+    [class*="SideNavPlaceholder"]
+  ):not(
+    ${NATIVE_NAV_CHAT_GUARD_CSS},
+    [class*="ChatSideNavContainer" i],
+    [class*="InboxSideNavContainer" i],
+    [class*="MessageSideNavContainer" i],
+    [class*="IMSideNavContainer" i],
+    [data-octo-md3-chat-layout] *,
+    [class*="DivChatMain" i] *,
+    [class*="DivChatBox" i] *,
+    [class*="SessionList" i] *,
+    [class*="ConversationList" i] *,
+    [class*="ChatList" i] *,
+    [class*="MessageList" i] *,
+    [class*="InboxList" i] *,
+    :has(${NATIVE_NAV_CHAT_GUARD_CSS})
+  ),
   [data-octo-md3-surface="sidenav"],
   [${NATIVE_NAV_MARK}="1"] {
     display: none !important;
   }
   [class*="DivBodyContainer"],
-  [class*="DivMainContainer"] {
+  [class*="DivLayoutContainer"],
+  [class*="DivMainContainer"],
+  [${NATIVE_NAV_FLUSH_MARK}="1"] {
     margin-inline-start: 0 !important;
     padding-inline-start: 0 !important;
+  }
+  [${NATIVE_NAV_WIDE_MARK}="block"] {
+    width: 100% !important;
+    max-width: none !important;
+  }
+  [${NATIVE_NAV_WIDE_MARK}="flex"] {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+  [${NATIVE_NAV_POS_MARK}="1"] {
+    inset-inline-start: 0 !important;
+  }
+  [${NATIVE_NAV_GRID_MARK}="parent"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  [${NATIVE_NAV_GRID_MARK}="child"] {
+    grid-column: 1 / -1 !important;
   }
 `;
 
@@ -702,75 +773,404 @@ const VIDEO_NO_SELECT_CSS = `
 
 const NATIVE_NAV_HIDE_JS = `(() => {
   const MARK = '${NATIVE_NAV_MARK}';
+  const FLUSH = '${NATIVE_NAV_FLUSH_MARK}';
+  const WIDE = '${NATIVE_NAV_WIDE_MARK}';
+  const POS = '${NATIVE_NAV_POS_MARK}';
+  const GRID = '${NATIVE_NAV_GRID_MARK}';
   const CHAT_GUARD =
-    '[data-octo-md3-chat-layout], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="ChatList" i], [class*="DivChatMain" i]';
+    '[data-octo-md3-chat-layout], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i], [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="ChatArea" i], [class*="IMProvider" i]';
+  const FEED_ONLY_ANCHORS =
+    '[data-e2e="nav-foryou"], [data-e2e="nav-explore"], [data-e2e="nav-following"], [data-e2e="nav-friends"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"]';
+  const isChatRoute = () =>
+    /^\\/(?:messages|inbox|business-suite|tiktokstudio|creator-center)(?:\\/|$)/i.test(
+      location.pathname,
+    ) || /(^|\\.)business\\.tiktok\\.com$/i.test(location.hostname);
+  const CONTENT_GUARD =
+    'main, [role="main"], [id^="main-content-"], header, [role="banner"], .live-room-container, [data-e2e="live-room-content"], video, iframe';
+  const ROOT_SELECTOR =
+    'main:not([id^="octo-"]), [role="main"]:not([id^="octo-"]), [id^="main-content-"], [class*="DivMainContainer"], [class*="DivFeedContainer"], [class*="DivRecommendList"], [class*="OneColumn"], [class*="DivColumnContainer"], [data-e2e="recommend-list-item-container"], [data-e2e="feed-item"], [class*="DivItemContainerV2"], .live-room-container, [data-e2e="live-room-content"]';
+
+  let scanning = false;
+
+  const setAttr = (el, name, val) => {
+    if (el.getAttribute(name) !== val) el.setAttribute(name, val);
+  };
+
+  const delAttr = (el, name) => {
+    if (el.hasAttribute(name)) el.removeAttribute(name);
+  };
+
+  const clearFlushAttrs = () => {
+    for (const attr of [FLUSH, WIDE, POS, GRID]) {
+      document.querySelectorAll('[' + attr + ']').forEach((el) => delAttr(el, attr));
+    }
+  };
+
+  const isVisibleBox = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  };
+
+  const isEmptySpacer = (el) => {
+    if (!el || el.nodeType !== 1 || el.id?.startsWith('octo-')) return false;
+    if (
+      el.matches(
+        'header, [role="banner"], [role="dialog"], [aria-modal="true"], ' +
+          CONTENT_GUARD +
+          ', ' +
+          CHAT_GUARD,
+      ) ||
+      el.querySelector(
+        'header, [role="banner"], [role="dialog"], [aria-modal="true"], ' +
+          CONTENT_GUARD +
+          ', ' +
+          CHAT_GUARD,
+      )
+    ) {
+      return false;
+    }
+    if ((el.innerText || '').trim().length > 0) return false;
+    for (const child of el.querySelectorAll(
+      'video, iframe, canvas, img, svg, input, textarea, select, [contenteditable="true"], button, a[href]',
+    )) {
+      if (isVisibleBox(child)) return false;
+    }
+    return true;
+  };
+
+  const hasVisibleSideSibling = (el, parent, isRtl, side) => {
+    if (!parent) return false;
+    const er = el.getBoundingClientRect();
+    for (const sib of parent.children) {
+      if (sib === el || sib.id?.startsWith('octo-') || sib.getAttribute(MARK) === '1') continue;
+      if (!isVisibleBox(sib) || isEmptySpacer(sib)) continue;
+      const sr = sib.getBoundingClientRect();
+      if (side === 'start') {
+        const onStart = isRtl ? sr.left >= er.right - 20 : sr.right <= er.left + 20;
+        if (onStart) return true;
+      } else {
+        const onEnd = isRtl ? sr.right <= er.left + 20 : sr.left >= er.right - 20;
+        if (onEnd) return true;
+      }
+    }
+    return false;
+  };
+
   const scan = () => {
-    const anchors = Array.from(
-      document.querySelectorAll(
-        '[data-e2e^="nav-"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"], a[href="/live"], a[href="/upload"]',
-      ),
-    ).filter((el, _idx, all) => {
-      if (all.some((other) => other !== el && other.contains(el))) return false;
-      if (el.closest(CHAT_GUARD)) return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && r.left <= 320;
-    });
-    if (anchors.length < 2) return;
-    for (const anchor of anchors) {
-      if (anchor.closest('[role="dialog"], header, [role="banner"]')) continue;
-      let cur = anchor.parentElement;
-      let picked = null;
-      while (
-        cur &&
-        cur !== document.body &&
-        cur !== document.documentElement &&
-        cur.id !== 'app' &&
-        cur.id !== 'root'
-      ) {
-        if (
-          cur.matches('main, [role="main"], header, [role="banner"], .live-room-container, ' + CHAT_GUARD) ||
-          cur.querySelector('main, [role="main"], [data-e2e="live-room-content"], video, ' + CHAT_GUARD)
-        ) {
-          break;
-        }
-        const rect = cur.getBoundingClientRect();
-        if (rect.width > 360) break;
-        if (rect.left <= 24 && rect.width >= 40 && rect.height >= 260) {
-          let count = 0;
-          for (const a of anchors) {
-            if (cur.contains(a)) count += 1;
+    if (scanning) return;
+    scanning = true;
+    try {
+      const vw = window.innerWidth || document.documentElement?.clientWidth || 0;
+      const isRtl =
+        getComputedStyle(document.documentElement).direction === 'rtl' ||
+        (document.body && getComputedStyle(document.body).direction === 'rtl');
+      const startEdge = (r) => (isRtl ? vw - r.right : r.left);
+      const chatRoute = isChatRoute();
+      const activeMarked = new Set();
+
+      const anchorSelector = chatRoute
+        ? FEED_ONLY_ANCHORS
+        : '[data-e2e^="nav-"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"], a[href="/live"], a[href="/upload"]';
+      const minAnchors = chatRoute ? 3 : 2;
+      const anchors = Array.from(document.querySelectorAll(anchorSelector)).filter((el, _idx, all) => {
+        if (all.some((other) => other !== el && other.contains(el))) return false;
+        if (el.closest(CHAT_GUARD)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && startEdge(r) <= 320;
+      });
+
+      if (anchors.length >= minAnchors) {
+        for (const anchor of anchors) {
+          if (anchor.closest('[role="dialog"], [aria-modal="true"], header, [role="banner"]')) {
+            continue;
           }
-          if (count >= 2) picked = cur;
+          let cur = anchor.parentElement;
+          let picked = null;
+          while (
+            cur &&
+            cur !== document.body &&
+            cur !== document.documentElement &&
+            cur.id !== 'app' &&
+            cur.id !== 'root'
+          ) {
+            if (
+              cur.matches(CONTENT_GUARD + ', ' + CHAT_GUARD) ||
+              cur.querySelector(
+                CONTENT_GUARD +
+                  ', iframe[src*="business"], iframe[src*="messages"], ' +
+                  CHAT_GUARD,
+              )
+            ) {
+              break;
+            }
+            const rect = cur.getBoundingClientRect();
+            if (rect.width > 360) break;
+            if (startEdge(rect) <= 24 && rect.width >= 40 && rect.height >= 260) {
+              let count = 0;
+              for (const a of anchors) {
+                if (cur.contains(a)) count += 1;
+              }
+              if (count >= minAnchors) picked = cur;
+            }
+            cur = cur.parentElement;
+          }
+          if (picked) {
+            setAttr(picked, MARK, '1');
+            activeMarked.add(picked);
+          }
         }
-        cur = cur.parentElement;
       }
-      if (picked) {
-        if (picked.getAttribute(MARK) !== '1') picked.setAttribute(MARK, '1');
+
+      // Скрываем обёртки уже спрятанного по CSS сайдбара (иначе пустой контейнер
+      // шириной 240 px оставляет полосу фона слева от ленты).
+      for (const nav of document.querySelectorAll(
+        '[class*="DivSideNavContainer"], [class*="SideNavContainer"], [class*="DivSideNavPlaceholder"], [class*="SideNavPlaceholder"], [data-octo-md3-surface="sidenav"], [' +
+          MARK +
+          '="1"]',
+      )) {
+        if (nav.matches(CHAT_GUARD) || nav.closest(CHAT_GUARD) || nav.querySelector(CHAT_GUARD)) {
+          continue;
+        }
+        const isExplicitNav =
+          activeMarked.has(nav) ||
+          nav.matches(
+            '[class*="DivSideNavContainer"], [class*="SideNavContainer"], [class*="DivSideNavPlaceholder"], [class*="SideNavPlaceholder"], [data-octo-md3-surface="sidenav"]',
+          );
+        if (!isExplicitNav && !isEmptySpacer(nav)) continue;
+        if (nav.getAttribute(MARK) === '1' && !nav.hasAttribute('data-octo-md3-surface')) {
+          activeMarked.add(nav);
+        }
+        let cur = nav.parentElement;
+        while (
+          cur &&
+          cur !== document.body &&
+          cur !== document.documentElement &&
+          cur.id !== 'app' &&
+          cur.id !== 'root'
+        ) {
+          const rect = cur.getBoundingClientRect();
+          if (rect.width > 360) break;
+          if (rect.width >= 40 && rect.height >= 240 && startEdge(rect) <= 24 && isEmptySpacer(cur)) {
+            setAttr(cur, MARK, '1');
+            activeMarked.add(cur);
+            cur = cur.parentElement;
+          } else {
+            break;
+          }
+        }
       }
+
+      if (chatRoute) {
+        document.querySelectorAll('[' + MARK + ']').forEach((node) => {
+          if (!activeMarked.has(node)) delAttr(node, MARK);
+        });
+        clearFlushAttrs();
+        return;
+      }
+
+      let contentRoots = Array.from(document.querySelectorAll(ROOT_SELECTOR)).filter((el) => {
+        if (
+          el.id?.startsWith('octo-') ||
+          el.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="tooltip"], ' + CHAT_GUARD) ||
+          el.matches(CHAT_GUARD)
+        ) {
+          return false;
+        }
+        const r = el.getBoundingClientRect();
+        return r.width >= 200 && r.height >= 200;
+      });
+      if (!contentRoots.length) {
+        contentRoots = Array.from(document.querySelectorAll('[class*="DivBasicPlayerWrapper"]')).filter((el) => {
+          if (el.closest('[role="dialog"], [aria-modal="true"], ' + CHAT_GUARD)) return false;
+          const r = el.getBoundingClientRect();
+          return r.width >= 200 && r.height >= 200;
+        });
+      }
+
+      const activeFlush = new Set();
+      const activeWide = new Set();
+      const activePos = new Set();
+      const activeGrid = new Set();
+
+      for (const rootEl of contentRoots) {
+        let el = rootEl;
+        while (el && el !== document.body && el !== document.documentElement) {
+          if (
+            el.id?.startsWith('octo-') ||
+            el.matches('[role="dialog"], [aria-modal="true"], [role="menu"], [role="tooltip"]')
+          ) {
+            break;
+          }
+          const er = el.getBoundingClientRect();
+          const st = getComputedStyle(el);
+          const parent = el.parentElement;
+          const pst = parent ? getComputedStyle(parent) : null;
+          const pr = parent ? parent.getBoundingClientRect() : null;
+
+          const startDist = isRtl ? vw - er.right : er.left;
+          const endDist = isRtl ? er.left : vw - er.right;
+          const parentStartDist = pr ? (isRtl ? pr.right - er.right : er.left - pr.left) : startDist;
+          const parentEndDist = pr ? (isRtl ? er.left - pr.left : pr.right - er.right) : endDist;
+
+          const startMargin = parseFloat(isRtl ? st.marginRight : st.marginLeft) || 0;
+          const endMargin = parseFloat(isRtl ? st.marginLeft : st.marginRight) || 0;
+          const startPad = parseFloat(isRtl ? st.paddingRight : st.paddingLeft) || 0;
+          const endPad = parseFloat(isRtl ? st.paddingLeft : st.paddingRight) || 0;
+
+          if (parent && parent !== document.documentElement && startDist >= 40) {
+            for (const sib of parent.children) {
+              if (sib === el || sib.id?.startsWith('octo-')) continue;
+              if (sib.getAttribute(MARK) === '1') {
+                if (isEmptySpacer(sib)) activeMarked.add(sib);
+                continue;
+              }
+              const sr = sib.getBoundingClientRect();
+              const sibStart = isRtl ? vw - sr.right : sr.left;
+              const sibEnd = isRtl ? vw - sr.left : sr.right;
+              if (
+                sibStart <= 24 &&
+                sibEnd <= startDist + 24 &&
+                sr.width >= 40 &&
+                sr.width <= 360 &&
+                sr.height >= 240 &&
+                isEmptySpacer(sib)
+              ) {
+                setAttr(sib, MARK, '1');
+                activeMarked.add(sib);
+              }
+            }
+          }
+
+          if (parent && pst && pst.display === 'grid' && startDist >= 40) {
+            const tracks = pst.gridTemplateColumns.trim().split(/\\s+/);
+            if (tracks.length >= 2) {
+              const firstTrack = parseFloat(isRtl ? tracks[tracks.length - 1] : tracks[0]) || 0;
+              if (firstTrack >= 40 && firstTrack <= 360) {
+                const hasLeftContent = Array.from(parent.children).some((sib) => {
+                  if (sib === el || sib.id?.startsWith('octo-') || sib.getAttribute(MARK) === '1') {
+                    return false;
+                  }
+                  if (!isVisibleBox(sib) || isEmptySpacer(sib)) return false;
+                  const sr = sib.getBoundingClientRect();
+                  return startEdge(sr) <= firstTrack - 8;
+                });
+                if (!hasLeftContent) {
+                  setAttr(parent, GRID, 'parent');
+                  setAttr(el, GRID, 'child');
+                  activeGrid.add(parent);
+                  activeGrid.add(el);
+                }
+              }
+            }
+          }
+
+          const wasFlushed = el.getAttribute(FLUSH) === '1';
+          const wasWide = el.hasAttribute(WIDE);
+          const wasPos = el.getAttribute(POS) === '1';
+          const asymMargin = startMargin >= 48 && startMargin - endMargin >= 36;
+          const asymPad = startPad >= 48 && startPad - endPad >= 36;
+          const rightPinned =
+            parentStartDist >= 48 &&
+            parentEndDist <= 48 &&
+            !hasVisibleSideSibling(el, parent, isRtl, 'start') &&
+            !hasVisibleSideSibling(el, parent, isRtl, 'end');
+
+          if (wasFlushed || asymMargin || asymPad || rightPinned) {
+            setAttr(el, FLUSH, '1');
+            activeFlush.add(el);
+            const isNarrow = pr && er.width < pr.width - 48;
+            if (
+              wasWide ||
+              rightPinned ||
+              (isNarrow && !hasVisibleSideSibling(el, parent, isRtl, 'end'))
+            ) {
+              const wideMode =
+                pst && pst.display.includes('flex') && !pst.flexDirection.startsWith('column')
+                  ? 'flex'
+                  : 'block';
+              setAttr(el, WIDE, wideMode);
+              activeWide.add(el);
+            }
+          }
+
+          const posStart = parseFloat(isRtl ? st.right : st.left);
+          if (
+            wasPos ||
+            ((st.position === 'relative' || st.position === 'absolute') &&
+              Number.isFinite(posStart) &&
+              posStart >= 48 &&
+              startDist >= 48 &&
+              endDist <= 48)
+          ) {
+            setAttr(el, POS, '1');
+            activePos.add(el);
+          }
+
+          if (el.getAttribute(GRID) === 'child') activeGrid.add(el);
+          if (parent && parent.getAttribute(GRID) === 'parent') activeGrid.add(parent);
+
+          el = parent;
+        }
+      }
+
+      document.querySelectorAll('[' + MARK + ']').forEach((node) => {
+        if (!activeMarked.has(node)) delAttr(node, MARK);
+      });
+      document.querySelectorAll('[' + FLUSH + ']').forEach((node) => {
+        if (!activeFlush.has(node)) delAttr(node, FLUSH);
+      });
+      document.querySelectorAll('[' + WIDE + ']').forEach((node) => {
+        if (!activeWide.has(node)) delAttr(node, WIDE);
+      });
+      document.querySelectorAll('[' + POS + ']').forEach((node) => {
+        if (!activePos.has(node)) delAttr(node, POS);
+      });
+      document.querySelectorAll('[' + GRID + ']').forEach((node) => {
+        if (!activeGrid.has(node)) delAttr(node, GRID);
+      });
+    } finally {
+      scanning = false;
     }
   };
 
   if (!window.__octoNativeNavHide) {
     let timer = null;
     const schedule = () => {
-      if (timer) return;
+      if (timer || scanning) return;
       timer = setTimeout(() => {
         timer = null;
         scan();
       }, 150);
     };
-    const root = document.body || document.documentElement;
+    const root = document.documentElement || document.body;
     if (root) {
       const obs = new MutationObserver((mutations) => {
+        if (scanning) return;
         for (const m of mutations) {
-          if (m.addedNodes.length) {
+          if (m.type === 'childList' && m.addedNodes.length) {
+            schedule();
+            return;
+          }
+          if (
+            m.type === 'attributes' &&
+            m.target instanceof Element &&
+            !m.target.id?.startsWith('octo-')
+          ) {
             schedule();
             return;
           }
         }
       });
-      obs.observe(root, { childList: true, subtree: true });
+      obs.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style'],
+      });
     }
+    window.addEventListener('resize', schedule, { passive: true });
+    window.addEventListener('popstate', schedule, { passive: true });
     window.__octoNativeNavHide = { scan };
   }
   scan();

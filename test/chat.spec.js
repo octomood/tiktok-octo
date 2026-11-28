@@ -262,7 +262,11 @@ test('панель чата пропускает вложенный iframe Busin
       (candidate) => candidate.url().startsWith('file://'),
       'полоса заголовка',
     );
-    await waitForWindow(app, (candidate) => candidate.url() === 'about:blank', 'страница сайта');
+    const site = await waitForWindow(
+      app,
+      (candidate) => candidate.url() === 'about:blank',
+      'страница сайта',
+    );
 
     // Мокаем https://www.tiktok.com прямо в сессии, чтобы не ходить в сеть.
     await app.evaluate(({ BrowserWindow }) => {
@@ -270,6 +274,12 @@ test('панель чата пропускает вложенный iframe Busin
       const ses = win.contentView.children[0].webContents.session;
       ses.protocol.handle('https', (req) => {
         const url = new URL(req.url);
+        if (url.hostname === 'www.tiktok.com' && url.pathname === '/@creator') {
+          return new Response(
+            '<!doctype html><html><body><header id="site-header"><a id="octo-messages" href="https://www.tiktok.com/messages">Сообщения</a></header><main><button id="profileDmBtn" type="button" data-e2e="message-button" onclick="window.__profileDmClicked = (window.__profileDmClicked || 0) + 1;">Сообщение</button></main></body></html>',
+            { headers: { 'content-type': 'text/html; charset=utf-8' } },
+          );
+        }
         if (url.hostname === 'www.tiktok.com' && url.pathname === '/messages') {
           return new Response(
             '<!doctype html><html><body><iframe id="dmFrame" src="https://www.tiktok.com/business-suite/messages"></iframe></body></html>',
@@ -287,6 +297,13 @@ test('панель чата пропускает вложенный iframe Busin
         });
       });
     });
+
+    // Кнопка «Сообщение» ([data-e2e="message-button"]) в профиле не перехватывается
+    // как ссылка на общий список /messages и сохраняет свой обработчик.
+    await site.goto('https://www.tiktok.com/@creator');
+    await site.click('#profileDmBtn');
+    await expect.poll(() => site.evaluate(() => window.__profileDmClicked || 0)).toBe(1);
+    expect(await views(app)).toHaveLength(1);
 
     await page.click('#btnChat');
     const chatPage = await waitForWindow(
@@ -306,7 +323,7 @@ test('панель чата пропускает вложенный iframe Busin
 
     // Основное окно не должно быть перенаправлено на Business Suite.
     const list = await views(app);
-    expect(list.some((view) => view.url === 'about:blank')).toBe(true);
+    expect(list.some((view) => view.url === 'https://www.tiktok.com/@creator')).toBe(true);
     expect(list.some((view) => view.url.includes('/business-suite'))).toBe(false);
   } finally {
     if (app) await app.close();

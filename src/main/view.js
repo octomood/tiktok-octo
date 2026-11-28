@@ -1,6 +1,6 @@
 'use strict';
 
-const { WebContentsView, session } = require('electron');
+const { WebContentsView, session, webFrameMain } = require('electron');
 const {
   HOME_URL,
   PARTITION,
@@ -464,7 +464,10 @@ function createView(urlOverride) {
     mpris.scheduleMetadata();
     // SPA-роутер мог успеть уйти на страницу сообщений. Возвращаем ленту:
     // переписка уже открыта панелью слева.
-    if (!chat.interceptNavigation(currentUrl, previousUrl)) return;
+    if (!chat.interceptNavigation(currentUrl, previousUrl)) {
+      if (chat.isChatPanelUrl(currentUrl)) chat.scheduleDomDiagnostic(wc, 'view');
+      return;
+    }
     try {
       const history = wc.navigationHistory;
       const index = history.getActiveIndex();
@@ -597,7 +600,7 @@ function createView(urlOverride) {
     ) {
       logAuthCookieSummary(ses, `page-load:${logger.sanitizeUrl(loadedUrl)}`);
     }
-    if (/\/(?:messages|inbox)(?:\/|$)/i.test(loadedUrl)) {
+    if (chat.isChatPanelUrl(loadedUrl)) {
       chat.scheduleDomDiagnostic(wc, 'view');
     }
     // did-finish-load приходит и после сетевой ошибки, когда документ пустой.
@@ -692,10 +695,30 @@ function createView(urlOverride) {
     // Промо в сайдбаре иногда дорисовывается позже — просканируем ещё раз.
     cosmetics.schedule(3000);
   });
-  wc.on('did-frame-finish-load', (_event, isMainFrame) => {
-    // insertCSS не проникает во вложенные фреймы, а Business Suite и часть
-    // экранов TikTok живут именно там.
-    if (!isMainFrame) cosmetics.injectFrameStyles().catch(() => {});
+  wc.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
+    if (!isMainFrame) {
+      let frameUrl = '';
+      try {
+        frameUrl = webFrameMain.fromId(frameProcessId, frameRoutingId)?.url || '';
+      } catch {
+        frameUrl = '';
+      }
+      const pageUrl = wc.getURL();
+      if (chat.isChatPanelUrl(pageUrl)) {
+        const cleanFrame = logger.sanitizeUrl(frameUrl) || 'unknown';
+        logger.throttled(
+          `view-subframe:${cleanFrame}`,
+          2000,
+          'DEBUG',
+          'view',
+          'subframe finished load',
+          { url: logger.sanitizeUrl(pageUrl), frame: cleanFrame },
+        );
+      }
+      // insertCSS не проникает во вложенные фреймы, а Business Suite и часть
+      // экранов TikTok живут именно там.
+      cosmetics.injectFrameStyles().catch(() => {});
+    }
   });
   wc.on('devtools-closed', () => autoTheme.sync(wc).catch(() => {}));
   wc.on('did-navigate-in-page', () => {

@@ -183,6 +183,86 @@ test('кастомное левое меню навигации: поиск, р�
     await page.evaluate(() => window.octo.cmd('barExit'));
     await expect(page.locator('#appSideNav')).toBeVisible();
     await expect.poll(async () => (await viewBounds(app))?.bounds?.x).toBe(240);
+
+    // 7. Обёртка нативного сайдбара, пустая распорка, левый отступ и grid-колонка
+    // не оставляют пустоту слева от видео, а центрированный профиль не ломается.
+    await site.evaluate(() => {
+      document.body.style.margin = '0';
+      document.body.innerHTML = `
+        <div id="app">
+          <div id="layoutWrap" style="display:flex;width:100vw;height:480px;padding-left:240px;box-sizing:border-box;">
+            <div id="navOuterWrap" style="width:240px;flex-shrink:0;height:100%;">
+              <aside class="DivSideNavContainer" style="width:240px;height:100%;">
+                <a data-e2e="nav-foryou" href="/foryou">For You</a>
+                <a data-e2e="nav-explore" href="/explore">Explore</a>
+              </aside>
+            </div>
+            <div id="emptySpacer" style="width:240px;flex-shrink:0;height:100%;"></div>
+            <main id="main-content-homepage_hot" style="width:calc(100% - 240px);margin-left:auto;height:100%;">
+              <div class="DivFeedContainer" id="feedCol" style="padding:0 16px;height:100%;">
+                <div class="DivBasicPlayerWrapper" id="playerBox" style="width:100%;height:100%;"></div>
+              </div>
+            </main>
+          </div>
+        </div>
+      `;
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => ({
+          wrapDisplay: getComputedStyle(document.getElementById('navOuterWrap')).display,
+          spacerDisplay: getComputedStyle(document.getElementById('emptySpacer')).display,
+          playerLeft: Math.round(document.getElementById('playerBox').getBoundingClientRect().left),
+          playerWidth: Math.round(
+            document.getElementById('playerBox').getBoundingClientRect().width,
+          ),
+          winWidth: window.innerWidth,
+        })),
+      )
+      .toEqual({
+        wrapDisplay: 'none',
+        spacerDisplay: 'none',
+        playerLeft: 16,
+        playerWidth: (await site.evaluate(() => window.innerWidth)) - 32,
+        winWidth: await site.evaluate(() => window.innerWidth),
+      });
+
+    // Grid-раскладка с колонкой 240px слева + центрированный блок с margin: 0 auto.
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div id="app">
+          <div id="gridShell" style="display:grid;grid-template-columns:240px 1fr;width:100vw;height:420px;">
+            <aside class="DivSideNavContainer"></aside>
+            <main id="main-content-profile" style="grid-column:2;min-width:0;">
+              <div class="DivProfileLayout" id="centeredProfile" style="width:500px;margin:0 auto;height:300px;"></div>
+            </main>
+          </div>
+        </div>
+      `;
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => {
+          const mainRect = document.getElementById('main-content-profile').getBoundingClientRect();
+          const profRect = document.getElementById('centeredProfile').getBoundingClientRect();
+          return {
+            mainLeft: Math.round(mainRect.left),
+            mainWidth: Math.round(mainRect.width),
+            winWidth: window.innerWidth,
+            centeredDelta: Math.abs(
+              Math.round(profRect.left - (window.innerWidth - profRect.right)),
+            ),
+          };
+        }),
+      )
+      .toEqual({
+        mainLeft: 0,
+        mainWidth: await site.evaluate(() => window.innerWidth),
+        winWidth: await site.evaluate(() => window.innerWidth),
+        centeredDelta: 0,
+      });
   } finally {
     if (app) await app.close();
     fs.rmSync(userData, { recursive: true, force: true });

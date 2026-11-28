@@ -1947,6 +1947,134 @@ test('MD3 на странице сообщений: подложки не миг
       auxFrameLayout: null,
     });
 
+    // 9.11. Многообёрточная split-раскладка: левая обёртка колонки с DivConversationList
+    // рядом с DivChatMain не получает host (width: 100%), даже когда внешний контейнер
+    // центрирован (max-width + margin: auto), а DivChatMain получает main.
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div id="multiOuter" style="max-width:960px;margin:0 auto;height:440px;">
+          <div id="multiSplitRow" style="display:flex;width:100%;height:100%;">
+            <div id="multiLeftWrap" style="width:280px;display:flex;flex-direction:column;height:100%;">
+              <div id="multiSearchHead" style="height:44px;">Поиск</div>
+              <div class="DivConversationList" id="multiChatList" style="flex:1;height:100%;">Диалог 1</div>
+            </div>
+            <div class="DivChatMain" id="multiChatMain" style="flex:1;height:100%;">Переписка</div>
+          </div>
+        </div>
+      `;
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => {
+          const outer = document.getElementById('multiOuter');
+          const wrap = document.getElementById('multiLeftWrap');
+          const main = document.getElementById('multiChatMain');
+          const wr = wrap.getBoundingClientRect();
+          const mr = main.getBoundingClientRect();
+          return {
+            outerLayout: outer.getAttribute('data-octo-md3-chat-layout'),
+            wrapLayout: wrap.getAttribute('data-octo-md3-chat-layout'),
+            wrapWidth: Math.round(wr.width),
+            mainLayout: main.getAttribute('data-octo-md3-chat-layout'),
+            mainLeft: Math.round(mr.left),
+            mainWidth: Math.round(mr.width),
+          };
+        }),
+      )
+      .toEqual({
+        outerLayout: 'host-flush',
+        wrapLayout: 'sidebar',
+        wrapWidth: 348,
+        mainLayout: 'main',
+        mainLeft: 348,
+        mainWidth: (await site.evaluate(() => window.innerWidth)) - 348,
+      });
+
+    // 9.12. Скрытые 0x0/visibility:hidden подфреймы не прячут левый список,
+    // обфусцированный/ChatSideNavContainer список с ролью list не скрывается ни CSS, ни JS.
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div id="obfShell" style="display:flex;width:100vw;height:440px;">
+          <iframe id="tinyAboutFrame" src="about:blank" style="width:0;height:0;border:0;display:none;"></iframe>
+          <iframe id="hiddenImFrame" src="https://www.tiktok.com/im/sdk" style="width:240px;height:240px;visibility:hidden;position:fixed;left:0;top:0;"></iframe>
+          <div class="ChatSideNavContainer" id="obfLeftList" style="width:300px;height:100%;">
+            <a href="/messages">Сообщения</a>
+            <a href="/upload">Загрузить</a>
+            <div role="list" style="height:300px;">
+              <div role="listitem" style="height:56px;">
+                <button type="button" id="obfChatBtn">Пользователь 1</button>
+              </div>
+            </div>
+          </div>
+          <div id="obfRightPane" style="flex:1;height:100%;">Выберите чат</div>
+        </div>
+      `;
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => {
+          const left = document.getElementById('obfLeftList');
+          const right = document.getElementById('obfRightPane');
+          return {
+            leftDisplay: getComputedStyle(left).display,
+            leftNativeMark: left.getAttribute('data-octo-native-sidenav'),
+            leftSurface: left.getAttribute('data-octo-md3-surface'),
+            leftLayout: left.getAttribute('data-octo-md3-chat-layout'),
+            rightDisplay: getComputedStyle(right).display,
+            tinyFrameLayout: document
+              .getElementById('tinyAboutFrame')
+              .getAttribute('data-octo-md3-chat-layout'),
+            hiddenFrameLayout: document
+              .getElementById('hiddenImFrame')
+              .getAttribute('data-octo-md3-chat-layout'),
+          };
+        }),
+      )
+      .toEqual({
+        leftDisplay: 'block',
+        leftNativeMark: null,
+        leftSurface: null,
+        leftLayout: 'sidebar',
+        rightDisplay: 'block',
+        tinyFrameLayout: null,
+        hiddenFrameLayout: null,
+      });
+
+    // 9.13. Крупный динамический about:blank iframe чата раскрывается на всю ширину,
+    // а действительно пустая соседняя панель (без текста и кнопок) скрывается.
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div id="studioHost" style="display:flex;width:100vw;height:440px;">
+          <div id="studioEmptyLeft" style="width:260px;height:100%;"><svg width="24" height="24"></svg><div></div></div>
+          <iframe id="studioBlankFrame" src="about:blank" style="width:70vw;height:440px;border:0;"></iframe>
+        </div>
+      `;
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => {
+          const ph = document.getElementById('studioEmptyLeft');
+          const frame = document.getElementById('studioBlankFrame');
+          return {
+            phDisplay: getComputedStyle(ph).display,
+            phLayout: ph.getAttribute('data-octo-md3-chat-layout'),
+            frameLayout: frame.getAttribute('data-octo-md3-chat-layout'),
+            frameWidth: Math.round(frame.getBoundingClientRect().width),
+            winWidth: window.innerWidth,
+          };
+        }),
+      )
+      .toEqual({
+        phDisplay: 'none',
+        phLayout: 'hidden',
+        frameLayout: 'frame',
+        frameWidth: await site.evaluate(() => window.innerWidth),
+        winWidth: await site.evaluate(() => window.innerWidth),
+      });
+
     // 10. Контраст текста и иконок: --const-text-primary, нижняя панель плеера
     // вне DivBasicPlayerWrapper (пауза, 1.0x, CC-контур, звук, <use>, Animation),
     // плашка над автором и ИИ-метка с opacity-подложкой, устойчивые к повторному скану.

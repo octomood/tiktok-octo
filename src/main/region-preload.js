@@ -140,41 +140,63 @@ const isTikTok = host === 'tiktok.com' || host.endsWith('.tiktok.com');
 // Слушатель живёт в изолированном мире preload и не отдаёт странице ничего,
 // кроме факта перехвата: сама страница не может отправить этот IPC.
 function installChatLinks() {
+  const isChatPath = (pathname, hostname = window.location.hostname) =>
+    /^\/(?:messages|inbox|business-suite|tiktokstudio|creator-center|web[-_]?dm)(?:\/|$)/i.test(
+      pathname || '',
+    ) || /(?:^|\.)business\.tiktok\.com$/i.test(hostname || '');
   const isMessages = (raw) => {
     try {
       const url = new URL(raw);
-      return /(^|\.)tiktok\.com$/.test(url.hostname) && /^\/messages(?:\/|$)/.test(url.pathname);
+      return (
+        /(^|\.)tiktok\.com$/i.test(url.hostname) &&
+        /^\/(?:messages|inbox|web[-_]?dm)(?:\/|$)/i.test(url.pathname)
+      );
     } catch {
       return false;
     }
   };
+  const CHAT_LINK_NAV_CONTAINER =
+    'header, [role="banner"], nav, [role="navigation"], [id*="nav" i], [id*="header" i], [class*="SideNav" i], [class*="NavBar" i], [class*="TopNav" i], [class*="Header" i], aside';
+  const CHAT_LINK_IGNORE_SELECTOR =
+    '[data-e2e="message-button"], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="DivChatMain" i], [class*="ConversationList" i], [class*="SessionList" i]';
   const hrefOf = (target) => {
     if (!(target instanceof window.Element)) return null;
+    if (target.closest(CHAT_LINK_IGNORE_SELECTOR)) return null;
     let anchor = target.closest('a[href]');
     let href = anchor ? anchor.href : '';
     if (!isMessages(href)) {
-      const item = target.closest('[data-e2e*="message"], [data-e2e*="inbox"]');
-      anchor = item ? item.closest('a[href]') : null;
-      href = anchor ? anchor.href : '';
-      if (!href && !item) {
-        const candidate = target.closest('a, button, [role="button"], [role="link"], [data-e2e]');
-        if (!candidate) return null;
-        const text = (candidate.innerText || '').trim().toLowerCase();
-        const aria = (
-          candidate.getAttribute('aria-label') ||
-          candidate.getAttribute('title') ||
-          ''
-        ).toLowerCase();
-        const byText = /^(сообщения|messages|inbox|direct messages)\b/.test(text);
-        const byAria = /(messages|сообщен|inbox|direct)/.test(aria);
-        if (!byText && !byAria) return null;
+      const explicitNav = target.closest(
+        '#octo-messages, [data-e2e="nav-messages"], [data-e2e="nav-inbox"], [data-e2e*="nav"][data-e2e*="message" i], [data-e2e*="nav"][data-e2e*="inbox" i]',
+      );
+      if (explicitNav) {
+        anchor = explicitNav.closest('a[href]');
+        href = anchor ? anchor.href : '';
+      } else {
+        const item = target.closest('[data-e2e*="message" i], [data-e2e*="inbox" i]');
+        const navItem = item && item.closest(CHAT_LINK_NAV_CONTAINER) ? item : null;
+        anchor = navItem ? navItem.closest('a[href]') : null;
+        href = anchor ? anchor.href : '';
+        if (!href && !navItem) {
+          const candidate = target.closest('a, button, [role="button"], [role="link"], [data-e2e]');
+          if (!candidate || candidate.matches('[data-e2e="message-button"]')) return null;
+          if (!candidate.closest(CHAT_LINK_NAV_CONTAINER)) return null;
+          const text = (candidate.innerText || '').trim().toLowerCase();
+          const aria = (
+            candidate.getAttribute('aria-label') ||
+            candidate.getAttribute('title') ||
+            ''
+          ).toLowerCase();
+          const byText = /^(сообщения|messages|inbox|direct messages)\b/.test(text);
+          const byAria = /(messages|сообщен|inbox|direct)/.test(aria);
+          if (!byText && !byAria) return null;
+        }
       }
       if (!isMessages(href)) href = 'https://www.tiktok.com/messages';
     }
     return href;
   };
 
-  const onPage = () => /^\/messages(?:\/|$)/.test(window.location.pathname);
+  const onPage = () => isChatPath(window.location.pathname, window.location.hostname);
   let pending = null;
   const onPress = (event) => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
@@ -223,7 +245,9 @@ function installChatLinks() {
 if (
   pageRole !== 'chat' &&
   isTikTok &&
-  !/^\/(?:messages|business-suite)(?:\/|$)/i.test(window.location.pathname) &&
+  !/^\/(?:messages|inbox|business-suite|tiktokstudio|creator-center|web[-_]?dm)(?:\/|$)/i.test(
+    window.location.pathname,
+  ) &&
   !/(?:^|\.)business\.tiktok\.com$/i.test(host)
 ) {
   try {
@@ -280,6 +304,14 @@ function installFeedKeys() {
     (event) => {
       if (!feedKeysEnabled || !event.isTrusted || event.defaultPrevented) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (
+        /^\/(?:messages|inbox|business-suite|tiktokstudio|creator-center|web[-_]?dm)(?:\/|$)/i.test(
+          window.location.pathname,
+        ) ||
+        /(?:^|\.)business\.tiktok\.com$/i.test(window.location.hostname)
+      ) {
+        return;
+      }
       const origin = typeof event.composedPath === 'function' ? event.composedPath()[0] : null;
       if (isEditable(origin) || isEditable(event.target) || isEditable(document.activeElement)) {
         return;

@@ -2027,6 +2027,18 @@ const COMPONENT_CSS = `
     [class*="MessageDetail"],
     [class*="ConversationDetail"],
     [class*="ChatArea"]
+  ):not(
+    :has(
+      [${CHAT_LAYOUT_ATTR}="sidebar"],
+      [${CHAT_LAYOUT_ATTR}="list"],
+      [class*="DivConversationList" i],
+      [class*="ConversationList" i],
+      [class*="SessionList" i],
+      [class*="ChatList" i],
+      [class*="MessageList" i],
+      [class*="InboxList" i],
+      [data-e2e="chat-list-item"]
+    )
   ) {
     flex: 1 1 0% !important;
     width: auto !important;
@@ -3074,14 +3086,21 @@ function syncScript(dark = true, amoled = false) {
 
     const effectiveBgLum = (el, lumCache = null) => effectiveBgInfo(el, lumCache).lum255;
 
-    const isMessagesTopPage = () => /^\\/(?:messages|inbox)(?:\\/|$)/i.test(location.pathname || '');
+    const isMessagesTopPage = () =>
+      /^\\/(?:messages|inbox|web[-_]?dm)(?:\\/|$)|^\\/(?:business-suite|tiktokstudio|creator-center)\\/(?:[^/?#]*\\/)*(?:messages|inbox|chat)(?:\\/|$)|^\\/business-suite\\/?$/i.test(
+        location.pathname || '',
+      ) ||
+      (/(^|\\.)business\\.tiktok\\.com$/i.test(location.hostname || '') &&
+        /^\\/(?:$|messages|inbox|chat|i18n|creator)(?:\\/|$)/i.test(location.pathname || ''));
 
     const topPathIsMessages = () => {
       try {
         return Boolean(
           window.top &&
             window.top !== window &&
-            /^\\/(?:messages|inbox)(?:\\/|$)/i.test(window.top.location?.pathname || ''),
+            /^\\/(?:messages|inbox|business-suite|tiktokstudio|creator-center|web[-_]?dm)(?:\\/|$)/i.test(
+              window.top.location?.pathname || '',
+            ),
         );
       } catch {
         return false;
@@ -3099,7 +3118,7 @@ function syncScript(dark = true, amoled = false) {
       isMessagesRoute() ||
       Boolean(
         document.querySelector(
-          '[data-e2e="chat-list-item"], [class*="SessionList" i], [class*="DivConversationList"], [class*="DivChatMain"], [data-e2e="message-input-area"], [class*="InboxList" i]',
+          '[data-e2e="chat-list-item"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList"], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivChatMain"], [class*="DivChatBox"], [class*="IMProvider" i], [data-e2e="message-input-area"]',
         ),
       );
 
@@ -3180,19 +3199,25 @@ function syncScript(dark = true, amoled = false) {
     const CHAT_GUARD_SELECTOR =
       '[' +
       CHAT_LAYOUT +
-      '], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="DivChatMain" i]';
+      '], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i], [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="ChatArea" i], [class*="IMProvider" i]';
+
+    const FEED_NAV_ANCHOR_SELECTOR =
+      '[data-e2e="nav-foryou"], [data-e2e="nav-explore"], [data-e2e="nav-following"], [data-e2e="nav-friends"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"]';
 
     const findSidebars = () => {
       const result = new Set(
         Array.from(document.querySelectorAll('[class*="DivSideNavContainer"]')).filter(
-          (el) => !el.matches(CHAT_GUARD_SELECTOR) && !el.querySelector(CHAT_GUARD_SELECTOR),
+          (el) =>
+            !el.matches(CHAT_GUARD_SELECTOR) &&
+            !el.closest(CHAT_GUARD_SELECTOR) &&
+            !el.querySelector(CHAT_GUARD_SELECTOR),
         ),
       );
-      const navAnchors = Array.from(
-        document.querySelectorAll(
-          '[data-e2e^="nav-"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"], a[href="/live"], a[href="/messages"], a[href="/upload"]',
-        ),
-      ).filter((el) => {
+      const onChatPage = isMessagesTopPage() || isMessagesRoute();
+      const navSelector = onChatPage
+        ? FEED_NAV_ANCHOR_SELECTOR
+        : '[data-e2e^="nav-"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"], a[href="/live"], a[href="/messages"], a[href="/upload"]';
+      const navAnchors = Array.from(document.querySelectorAll(navSelector)).filter((el) => {
         if (
           el.id?.startsWith('octo-') ||
           el.closest('[' + SURFACE + '="drawer"], [role="dialog"], header, [role="banner"], ' + CHAT_GUARD_SELECTOR)
@@ -3216,7 +3241,10 @@ function syncScript(dark = true, amoled = false) {
           ) {
             if (
               cur.matches('main, [role="main"], .live-room-container, ' + CHAT_GUARD_SELECTOR) ||
-              cur.querySelector('main, [role="main"], [data-e2e="live-room-content"], video, ' + CHAT_GUARD_SELECTOR)
+              cur.querySelector(
+                'main, [role="main"], [data-e2e="live-room-content"], video, iframe[src*="business"], iframe[src*="messages"], ' +
+                  CHAT_GUARD_SELECTOR,
+              )
             ) {
               break;
             }
@@ -3717,30 +3745,56 @@ function syncScript(dark = true, amoled = false) {
       const mediaOrInputSelector =
         'iframe, img, video, canvas, input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"], button, a[href], [data-e2e="tiktok-logo"], [data-e2e^="nav-"]';
       const chatPaneSelector =
-        '[class*="DivChatMain" i], [class*="DivMessageContainer" i], [class*="ChatArea" i]';
+        '[class*="DivChatMain" i], [class*="DivMessageContainer" i], [class*="DivChatBox" i], [class*="ChatDetail" i], [class*="MessageDetail" i], [class*="ConversationDetail" i], [class*="ChatArea" i]';
+      const isElVisible = (el) => {
+        if (!el || el.nodeType !== 1) return false;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) <= 0.05) {
+          return false;
+        }
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
       const hasRealNav = (el) =>
         el.matches('[class*="DivSideNavContainer"], nav') &&
         Boolean(el.querySelector('[data-e2e^="nav-"], a[href]'));
-      // Вложенный iframe (например, Business Suite) проверяем раньше всего остального,
-      // чтобы позднее появление iframe всегда перебивало ранние обёртки/заглушки.
-      // Берём только настоящие фреймы сообщений/Business Suite, чтобы случайный
-      // служебный или рекламный iframe не скрыл список переписок на /messages.
+      // Вложенный iframe (например, Business Suite, Studio или IM micro-app) проверяем
+      // раньше всего остального, игнорируя невидимые/служебные 0x0 и мелкие виджеты.
       let workspace = null;
       let isBusinessFrame = false;
+      const vw = window.innerWidth || document.documentElement?.clientWidth || 0;
       for (const frame of document.querySelectorAll('iframe')) {
         const src = frame.getAttribute('src') || '';
-        const isChatIframe = /(?:business-suite|business\\.tiktok|web[-_]?dm|\\/messages|\\/inbox|\\/im\\/)/i.test(
-          src,
-        );
-        if (!isChatIframe && frame.getAttribute(CHAT_LAYOUT) !== 'frame') {
+        const markedFrame = frame.getAttribute(CHAT_LAYOUT) === 'frame';
+        if (!markedFrame && !isElVisible(frame)) continue;
+        const r = frame.getBoundingClientRect();
+        const isExplicitChatIframe =
+          /(?:business-suite|business\\.tiktok|web[-_]?dm|creator[-_]?center|tiktokstudio|seller|\\/(?:messages|inbox|im)\\b)/i.test(
+            src,
+          );
+        const isLargeWorkspaceIframe =
+          (!src ||
+            /^about:(?:blank|srcdoc)$/i.test(src) ||
+            /^blob:/i.test(src) ||
+            /tiktok/i.test(src)) &&
+          r.width >= Math.max(320, vw * 0.45) &&
+          r.height >= 260 &&
+          !frame.closest('header, [role="banner"], [role="dialog"]');
+        const smallInsidePane =
+          frame.closest(chatPaneSelector) && r.width < Math.max(320, vw * 0.45);
+        if (smallInsidePane) continue;
+        if (
+          !markedFrame &&
+          !(isExplicitChatIframe && r.width >= 200 && r.height >= 200) &&
+          !isLargeWorkspaceIframe
+        ) {
           continue;
         }
-        const r = frame.getBoundingClientRect();
-        if (frame.getAttribute(CHAT_LAYOUT) === 'frame' || (r.width >= 200 && r.height >= 200)) {
-          workspace = frame;
-          isBusinessFrame = /(?:business-suite|business\\.tiktok)/i.test(src);
-          break;
-        }
+        workspace = frame;
+        isBusinessFrame =
+          /(?:business-suite|business\\.tiktok)/i.test(src) ||
+          (isLargeWorkspaceIframe && !isExplicitChatIframe);
+        break;
       }
 
       const isEmptyPane = (el) => {
@@ -3749,41 +3803,67 @@ function syncScript(dark = true, amoled = false) {
         if (el.querySelector('iframe')) return false;
         if (
           hasRealNav(el) ||
-          el.querySelector('[class*="DivSideNavContainer"] [data-e2e^="nav-"], [class*="DivSideNavContainer"] a[href], nav a[href]')
+          el.querySelector(
+            '[class*="DivSideNavContainer"] [data-e2e^="nav-"], [class*="DivSideNavContainer"] a[href], nav a[href]',
+          )
         ) {
           return false;
         }
-        if (el.querySelector(mediaOrInputSelector)) {
-          if (
-            isBusinessFrame &&
-            !el.querySelector('img, video, canvas, input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"], [data-e2e="chat-list-item"], [data-e2e^="nav-"]')
-          ) {
-            return true;
-          }
+        if (
+          el.querySelector(
+            '[data-e2e="chat-list-item"], [class*="DivConversationItem"], [class*="SessionList" i], [class*="ConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [role="button"], [role="link"]',
+          )
+        ) {
           return false;
         }
-        if (isBusinessFrame && !el.querySelector('[data-e2e="chat-list-item"], [class*="DivConversationItem"]')) {
-          return true;
-        }
+        if (el.querySelector(mediaOrInputSelector)) return false;
         return (el.textContent || '').trim().length === 0;
       };
 
       const hasVisibleSideNav = Array.from(
         document.querySelectorAll('[class*="DivSideNavContainer"]'),
       ).some((nav) => {
+        if (nav.closest(CHAT_GUARD_SELECTOR) || nav.querySelector(CHAT_GUARD_SELECTOR)) {
+          return false;
+        }
+        const st = getComputedStyle(nav);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
         const nr = nav.getBoundingClientRect();
         return nr.width >= 48 && nr.height >= 200 && Boolean(nav.querySelector('[data-e2e^="nav-"], a[href]'));
       });
 
       if (!workspace) {
         for (const candidate of document.querySelectorAll(
-          '[class*="SessionList" i], [class*="ConversationList" i], [class*="ChatList" i], [class*="Inbox" i]',
+          '[class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i]',
         )) {
+          if (!isElVisible(candidate)) continue;
+          if (candidate.clientWidth > 620 && candidate.querySelector('[class*="List" i]')) continue;
+          if (
+            candidate.querySelector(chatPaneSelector) &&
+            candidate.querySelector(
+              '[class*="ConversationList" i], [class*="SessionList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i]',
+            )
+          ) {
+            continue;
+          }
           const r = candidate.getBoundingClientRect();
           const inManaged = Boolean(
-            candidate.closest('[' + CHAT_LAYOUT + '="host"], [' + CHAT_LAYOUT + '="host-flush"], [' + CHAT_LAYOUT + '="flush"]'),
+            candidate.closest(
+              '[' +
+                CHAT_LAYOUT +
+                '="host"], [' +
+                CHAT_LAYOUT +
+                '="host-flush"], [' +
+                CHAT_LAYOUT +
+                '="flush"]',
+            ),
           );
-          if ((r.left >= 180 || !hasVisibleSideNav || inManaged) && r.width >= 200 && r.height >= 240 && (candidate.textContent || '').trim()) {
+          if (
+            (r.left >= 180 || !hasVisibleSideNav || inManaged) &&
+            r.width >= 200 &&
+            r.height >= 240 &&
+            (candidate.textContent || '').trim()
+          ) {
             workspace = candidate;
             break;
           }
@@ -3792,10 +3872,22 @@ function syncScript(dark = true, amoled = false) {
 
       if (!workspace) {
         const firstChatRow = document.querySelector('[data-e2e="chat-list-item"]');
-        const listWrap = firstChatRow?.parentElement?.closest('div, ul, section, aside');
-        if (listWrap) {
+        const fallbackRow =
+          firstChatRow ||
+          Array.from(
+            document.querySelectorAll('[role="list"] [role="listitem"], [role="listbox"] [role="option"]'),
+          ).find(
+            (el) =>
+              !el.closest(
+                '[role="menu"], [role="dialog"], header, [role="banner"], [class*="DivSideNavContainer"], [' +
+                  SURFACE +
+                  '="sidenav"]',
+              ) && isElVisible(el),
+          );
+        const listWrap = fallbackRow?.parentElement?.closest('div, ul, section, aside');
+        if (listWrap && isElVisible(listWrap)) {
           const r = listWrap.getBoundingClientRect();
-          if (r.width >= 200 && r.height >= 240) workspace = listWrap;
+          if (r.width >= 200 && r.width <= 540 && r.height >= 200) workspace = listWrap;
         }
       }
 
@@ -3821,10 +3913,11 @@ function syncScript(dark = true, amoled = false) {
         lastLayoutFallbackAt = Date.now();
         for (const candidate of document.querySelectorAll('div, section, aside, ul')) {
           if (
+            !isElVisible(candidate) ||
             candidate.childElementCount < 2 ||
             candidate.clientWidth < 200 ||
-            candidate.clientWidth > 460 ||
-            candidate.clientHeight < 260 ||
+            candidate.clientWidth > 520 ||
+            candidate.clientHeight < 240 ||
             candidate.id?.startsWith('octo-') ||
             candidate.matches(
               'header, [role="banner"], [class*="DivSideNavContainer"], [' +
@@ -3846,7 +3939,7 @@ function syncScript(dark = true, amoled = false) {
           const hasRightPane = Boolean(
             candidate.parentElement &&
               Array.from(candidate.parentElement.children).some((sib) => {
-                if (sib === candidate || sib.id?.startsWith('octo-')) return false;
+                if (sib === candidate || sib.id?.startsWith('octo-') || !isElVisible(sib)) return false;
                 if (sib.clientWidth < 200 || sib.clientHeight < 220) return false;
                 const sr = sib.getBoundingClientRect();
                 return sr.left >= r.right - 20;
@@ -3859,9 +3952,9 @@ function syncScript(dark = true, amoled = false) {
           let rowCount = 0;
           for (const ch of candidate.children) {
             if (ch.clientWidth >= 180 && ch.clientHeight >= 36 && ch.clientHeight <= 140) rowCount += 1;
-            if (rowCount >= 3) break;
+            if (rowCount >= 2) break;
           }
-          if (rowCount >= 3) {
+          if (rowCount >= 2) {
             workspace = candidate;
             break;
           }
@@ -3871,10 +3964,42 @@ function syncScript(dark = true, amoled = false) {
       if (workspace) {
         const wsRect = workspace.getBoundingClientRect();
         const isFrame = workspace.tagName === 'IFRAME';
+        let columnRoot = workspace;
+        let rightPane = null;
+        if (!isFrame) {
+          let probe = workspace;
+          while (probe && probe !== document.body && probe !== document.documentElement) {
+            const parent = probe.parentElement;
+            if (!parent) break;
+            const pr = probe.getBoundingClientRect();
+            const sib = Array.from(parent.children).find((el) => {
+              if (
+                el === probe ||
+                el.id?.startsWith('octo-') ||
+                el.getAttribute(CHAT_LAYOUT) === 'hidden' ||
+                !isElVisible(el)
+              ) {
+                return false;
+              }
+              const sr = el.getBoundingClientRect();
+              return sr.left >= pr.right - 24 && sr.width >= 200 && sr.height >= 200;
+            });
+            if (sib) {
+              columnRoot = probe;
+              rightPane = sib;
+              break;
+            }
+            if (pr.width > 560) break;
+            probe = parent;
+          }
+        }
+
+        const rootTarget = isFrame ? workspace : columnRoot;
+        const rootRect = rootTarget.getBoundingClientRect();
         const alreadyManaged =
           workspace.getAttribute(CHAT_LAYOUT) === 'frame' ||
           Boolean(
-            workspace.closest(
+            rootTarget.closest(
               '[' +
                 CHAT_LAYOUT +
                 '="host"], [' +
@@ -3886,14 +4011,14 @@ function syncScript(dark = true, amoled = false) {
                 '="sidebar"]',
             ),
           );
-        let constrainedAncestor = !hasVisibleSideNav && wsRect.left >= 12;
+        let constrainedAncestor = !hasVisibleSideNav && rootRect.left >= 12;
         if (!constrainedAncestor && !hasVisibleSideNav) {
-          let probe = workspace.parentElement;
+          let probe = rootTarget.parentElement;
           while (probe && probe !== document.body && probe !== document.documentElement) {
             const pr = probe.getBoundingClientRect();
             const pst = getComputedStyle(probe);
             if (
-              pr.width < window.innerWidth - 20 ||
+              pr.width < vw - 20 ||
               (pst.maxWidth && pst.maxWidth !== 'none') ||
               parseFloat(pst.marginLeft) >= 16 ||
               parseFloat(pst.marginRight) >= 16 ||
@@ -3907,14 +4032,32 @@ function syncScript(dark = true, amoled = false) {
           }
         }
 
-        if (wsRect.left >= 180 || alreadyManaged || constrainedAncestor) {
+        if (isFrame || Boolean(rightPane) || rootRect.left >= 180 || alreadyManaged || constrainedAncestor) {
           const ancestors = [];
           let anyHidden = false;
           let anyFlushed = false;
-          let cur = workspace;
+          let cur = rootTarget;
           while (cur && cur !== document.body && cur !== document.documentElement) {
             const parent = cur.parentElement;
             if (!parent) break;
+            const cr = cur.getBoundingClientRect();
+            const pr = parent.getBoundingClientRect();
+            const hasHorizSibling = Array.from(parent.children).some((sibling) => {
+              if (
+                sibling === cur ||
+                sibling.id?.startsWith('octo-') ||
+                nextLayout.get(sibling) === 'hidden' ||
+                !isElVisible(sibling)
+              ) {
+                return false;
+              }
+              const sr = sibling.getBoundingClientRect();
+              return (
+                sr.width >= 160 &&
+                sr.height >= 200 &&
+                (sr.left >= cr.right - 24 || sr.right <= cr.left + 24)
+              );
+            });
             // Соседние пустые панели скрываем только при активном iframe (например Business Suite):
             // в обычном /messages загружающаяся или пустая левая колонка со списком не должна
             // получать display: none, иначе список переписок пропадает полностью.
@@ -3934,7 +4077,7 @@ function syncScript(dark = true, amoled = false) {
                 }
               }
             }
-            if (cur !== workspace) {
+            if (cur !== rootTarget && !(hasHorizSibling && cr.width < pr.width - 120)) {
               ancestors.push(cur);
             }
             cur = parent;
@@ -3943,26 +4086,21 @@ function syncScript(dark = true, amoled = false) {
           if (isFrame) {
             nextLayout.set(workspace, 'frame');
           } else {
-            let sidebarSet = false;
-            if (window.innerWidth >= 820 && wsRect.width >= 240 && wsRect.width < 460 && workspace.parentElement) {
-              const rightPane = Array.from(workspace.parentElement.children).find((sib) => {
-                if (sib === workspace || sib.id?.startsWith('octo-') || nextLayout.get(sib) === 'hidden') return false;
-                const sr = sib.getBoundingClientRect();
-                return sr.left >= wsRect.right - 20 && sr.width >= 200 && sr.height >= 200;
-              });
-              if (rightPane) {
-                if (wsRect.width < 348) {
-                  nextLayout.set(workspace, 'sidebar');
-                  sidebarSet = true;
-                }
-                nextLayout.set(rightPane, 'main');
-              }
+            if (window.innerWidth >= 820 && rootRect.width >= 240 && rootRect.width < 460 && rightPane) {
+              const wasSidebar = columnRoot.getAttribute(CHAT_LAYOUT) === 'sidebar';
+              const needSidebar = rootRect.width < 348 || (wasSidebar && rootRect.width <= 350);
+              nextLayout.set(columnRoot, needSidebar ? 'sidebar' : 'list');
+              nextLayout.set(rightPane, 'main');
+              if (columnRoot !== workspace) nextLayout.set(workspace, 'list');
+            } else {
+              nextLayout.set(columnRoot, 'list');
+              if (columnRoot !== workspace) nextLayout.set(workspace, 'list');
+              if (rightPane) nextLayout.set(rightPane, 'main');
             }
-            if (!sidebarSet) nextLayout.set(workspace, 'list');
           }
 
           if (!hasVisibleSideNav) {
-            let node = workspace.parentElement;
+            let node = rootTarget.parentElement;
             while (node && node !== document.body && node !== document.documentElement) {
               const prevLayout = node.getAttribute(CHAT_LAYOUT);
               if (prevLayout === 'flush' || prevLayout === 'host-flush') {
@@ -6316,6 +6454,7 @@ function syncScript(dark = true, amoled = false) {
       for (const frag of list) {
         scanFragment(frag);
       }
+      if (isMessagesTopPage()) syncMessagesLayout();
     };
     const scheduleScan = (forceImmediate = false) => {
       if (forceImmediate) {

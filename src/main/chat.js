@@ -33,8 +33,10 @@ const logger = require('./logger');
  */
 
 const DEFAULT_CHAT_URL = 'https://www.tiktok.com/messages';
-const MESSAGES_PATH = /^\/(?:messages|inbox)(?:\/|$)/i;
+const MESSAGES_PATH = /^\/(?:messages|inbox|web[-_]?dm)(?:\/|$)/i;
 const BUSINESS_CHAT_PATH = /^\/business-suite\/?(?:messages|inbox|chat)?(?:\/|$)/i;
+const STUDIO_CHAT_PATH =
+  /^\/(?:tiktokstudio|creator-center)\/(?:[^/?#]*\/)*(?:messages|inbox|chat)(?:\/|$)/i;
 const BUSINESS_HOST = /^business\.tiktok\.com$/i;
 const BUSINESS_SUB_CHAT_PATH = /^\/(?:$|messages|inbox|chat|i18n|creator)(?:\/|$)/i;
 
@@ -350,7 +352,11 @@ function isChatPanelUrl(rawUrl) {
   if (!isTikTokUrl(rawUrl)) return false;
   try {
     const parsed = new URL(rawUrl);
-    if (MESSAGES_PATH.test(parsed.pathname) || BUSINESS_CHAT_PATH.test(parsed.pathname)) {
+    if (
+      MESSAGES_PATH.test(parsed.pathname) ||
+      BUSINESS_CHAT_PATH.test(parsed.pathname) ||
+      STUDIO_CHAT_PATH.test(parsed.pathname)
+    ) {
       return true;
     }
     return BUSINESS_HOST.test(parsed.hostname) && BUSINESS_SUB_CHAT_PATH.test(parsed.pathname);
@@ -431,45 +437,66 @@ function linkScript() {
   if (window.__octoChatLinks) return 0;
   // На самой странице сообщений и в Business Suite перехватывать нечего.
   if (
-    /^\\/(?:messages|inbox|business-suite)(?:\\/|$)/i.test(location.pathname) ||
+    /^\\/(?:messages|inbox|business-suite|tiktokstudio|creator-center|web[-_]?dm)(?:\\/|$)/i.test(
+      location.pathname,
+    ) ||
     /(^|\\.)business\\.tiktok\\.com$/i.test(location.hostname)
   ) {
     return 0;
   }
   const TOKEN = ${JSON.stringify(signalToken)};
+  const onPage = () =>
+    /^\\/(?:messages|inbox|business-suite|tiktokstudio|creator-center|web[-_]?dm)(?:\\/|$)/i.test(
+      location.pathname,
+    ) || /(^|\\.)business\\.tiktok\\.com$/i.test(location.hostname);
   const isMessages = (raw) => {
     try {
       const url = new URL(raw);
       return (
-        /(^|\\.)tiktok\\.com$/.test(url.hostname) &&
-        /^\\/(?:messages|inbox)(?:\\/|$)/i.test(url.pathname)
+        /(^|\\.)tiktok\\.com$/i.test(url.hostname) &&
+        /^\\/(?:messages|inbox|web[-_]?dm)(?:\\/|$)/i.test(url.pathname)
       );
     } catch {
       return false;
     }
   };
+  const NAV_CONTAINER =
+    'header, [role="banner"], nav, [role="navigation"], [id*="nav" i], [id*="header" i], [class*="SideNav" i], [class*="NavBar" i], [class*="TopNav" i], [class*="Header" i], aside';
+  const IGNORE_SELECTOR =
+    '[data-e2e="message-button"], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="DivChatMain" i], [class*="ConversationList" i], [class*="SessionList" i]';
   const hrefOf = (target) => {
     if (!(target instanceof Element)) return null;
+    if (target.closest(IGNORE_SELECTOR)) return null;
     let anchor = target.closest('a[href]');
     let href = anchor ? anchor.href : '';
     if (!isMessages(href)) {
-      // Business Suite рисует разделы не ссылками: ищем пункт по data-e2e.
-      const item = target.closest('[data-e2e*="message"], [data-e2e*="inbox"]');
-      anchor = item ? item.closest('a[href]') : null;
-      href = anchor ? anchor.href : '';
-      if (!href && !item) {
-        // Запасной путь для пункта без ссылки и e2e: подпись «Сообщения».
-        const item2 = target.closest('a, button, [role="button"], [role="link"], [data-e2e]');
-        if (!item2) return null;
-        const text = (item2.innerText || '').trim().toLowerCase();
-        const aria = (
-          item2.getAttribute('aria-label') ||
-          item2.getAttribute('title') ||
-          ''
-        ).toLowerCase();
-        const byText = /^(сообщения|messages|inbox|direct messages)\b/.test(text);
-        const byAria = /(messages|сообщен|inbox|direct)/.test(aria);
-        if (!byText && !byAria) return null;
+      const explicitNav = target.closest(
+        '#octo-messages, [data-e2e="nav-messages"], [data-e2e="nav-inbox"], [data-e2e*="nav"][data-e2e*="message" i], [data-e2e*="nav"][data-e2e*="inbox" i]',
+      );
+      if (explicitNav) {
+        anchor = explicitNav.closest('a[href]');
+        href = anchor ? anchor.href : '';
+      } else {
+        // Business Suite рисует разделы не ссылками: ищем пункт навигации по data-e2e.
+        const item = target.closest('[data-e2e*="message" i], [data-e2e*="inbox" i]');
+        const navItem = item && item.closest(NAV_CONTAINER) ? item : null;
+        anchor = navItem ? navItem.closest('a[href]') : null;
+        href = anchor ? anchor.href : '';
+        if (!href && !navItem) {
+          // Запасной путь для пункта меню без ссылки и e2e: подпись «Сообщения».
+          const item2 = target.closest('a, button, [role="button"], [role="link"], [data-e2e]');
+          if (!item2 || item2.matches('[data-e2e="message-button"]')) return null;
+          if (!item2.closest(NAV_CONTAINER)) return null;
+          const text = (item2.innerText || '').trim().toLowerCase();
+          const aria = (
+            item2.getAttribute('aria-label') ||
+            item2.getAttribute('title') ||
+            ''
+          ).toLowerCase();
+          const byText = /^(сообщения|messages|inbox|direct messages)\\b/.test(text);
+          const byAria = /(messages|сообщен|inbox|direct)/.test(aria);
+          if (!byText && !byAria) return null;
+        }
       }
       if (!isMessages(href)) href = 'https://www.tiktok.com/messages';
     }
@@ -489,7 +516,7 @@ function linkScript() {
     ) {
       return;
     }
-    if (!hrefOf(event.target)) return;
+    if (onPage() || !hrefOf(event.target)) return;
     event.stopPropagation();
     event.stopImmediatePropagation();
   };
@@ -503,6 +530,7 @@ function linkScript() {
     ) {
       return;
     }
+    if (onPage()) return;
     const href = hrefOf(event.target);
     if (!href) return;
     event.preventDefault();
@@ -625,6 +653,22 @@ const panelCssKeys = new WeakMap();
 const PANEL_FRAME_SCRIPT = `(() => {
   const CSS = ${JSON.stringify(PANEL_CSS)};
   const ID = 'octo-chat-panel-css';
+  try {
+    const fe = window.frameElement;
+    if (fe) {
+      const pWin = fe.ownerDocument && fe.ownerDocument.defaultView;
+      const fst = pWin ? pWin.getComputedStyle(fe) : getComputedStyle(fe);
+      const fr = fe.getBoundingClientRect();
+      if (
+        (fst && (fst.display === 'none' || fst.visibility === 'hidden')) ||
+        (fr.width < 20 && fr.height < 20 && /^about:/i.test(location.href))
+      ) {
+        return false;
+      }
+    }
+  } catch {
+    /* кросс-доменный iframe */
+  }
   const root = document.head || document.documentElement;
   if (!root) return false;
   let style = document.querySelector('style#' + ID);
@@ -665,13 +709,23 @@ const MESSAGES_DOM_DIAG_SCRIPT = `(() => {
     const r = el.getBoundingClientRect();
     return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left) };
   };
+  const safeSrc = (raw) => {
+    if (!raw) return 'empty';
+    if (/^(?:about|blob):/i.test(raw)) return raw.split(/[?#]/)[0].slice(0, 32);
+    try {
+      return new URL(raw, location.href).origin;
+    } catch {
+      return 'invalid';
+    }
+  };
   const listEl = document.querySelector(
-    '[class*="DivConversationList" i], [class*="SessionList" i], [class*="ConversationList" i], [class*="ChatList" i], [class*="InboxList" i]',
+    '[class*="DivConversationList" i], [class*="SessionList" i], [class*="ConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [data-octo-md3-chat-layout="sidebar"], [data-octo-md3-chat-layout="list"]',
   );
   const mainEl = document.querySelector(
-    '[class*="DivChatMain" i], [class*="DivMessageContainer" i], [class*="ChatArea" i]',
+    '[class*="DivChatMain" i], [class*="DivMessageContainer" i], [class*="DivChatBox" i], [class*="ChatDetail" i], [class*="MessageDetail" i], [class*="ConversationDetail" i], [class*="ChatArea" i], [data-octo-md3-chat-layout="main"]',
   );
-  const frames = Array.from(document.querySelectorAll('iframe')).filter((f) => {
+  const allFrames = Array.from(document.querySelectorAll('iframe'));
+  const frames = allFrames.filter((f) => {
     const r = f.getBoundingClientRect();
     return r.width >= 40 || r.height >= 40;
   }).length;
@@ -680,12 +734,32 @@ const MESSAGES_DOM_DIAG_SCRIPT = `(() => {
     innerH: window.innerHeight,
     scrollW: document.documentElement ? document.documentElement.scrollWidth : 0,
     chatItems: document.querySelectorAll('[data-e2e="chat-list-item"]').length,
+    listItems: document.querySelectorAll('[role="list"] [role="listitem"], [role="listbox"] [role="option"]').length,
     listRect: rect(listEl),
     listDisplay: listEl ? getComputedStyle(listEl).display : '',
     mainRect: rect(mainEl),
+    hostLayout: document.querySelectorAll('[data-octo-md3-chat-layout="host"], [data-octo-md3-chat-layout="host-flush"]').length,
+    frameLayout: document.querySelectorAll('[data-octo-md3-chat-layout="frame"]').length,
     hiddenLayout: document.querySelectorAll('[data-octo-md3-chat-layout="hidden"]').length,
     hiddenSidenav: document.querySelectorAll('[data-octo-md3-surface="sidenav"], [data-octo-native-sidenav="1"]').length,
     visibleFrames: frames,
+    frames: allFrames.slice(0, 8).map((f) => {
+      const r = f.getBoundingClientRect();
+      const st = getComputedStyle(f);
+      return {
+        src: safeSrc(f.getAttribute('src') || ''),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        vis: st.display !== 'none' && st.visibility !== 'hidden',
+      };
+    }),
+    infra: {
+      idb: typeof indexedDB !== 'undefined',
+      sw: 'SharedWorker' in window,
+      ws: 'WebSocket' in window,
+      bc: 'BroadcastChannel' in window,
+      sa: typeof document.hasStorageAccess === 'function',
+    },
   };
 })()`;
 
@@ -774,7 +848,7 @@ function ensureView() {
     logger.info('chat', 'did-finish-load', { url: logger.sanitizeUrl(wc.getURL()) });
     applyChatStyles(wc);
     scheduleFit(view);
-    if (isMessagesUrl(wc.getURL())) scheduleDomDiagnostic(wc, 'chat');
+    if (isChatPanelUrl(wc.getURL())) scheduleDomDiagnostic(wc, 'chat');
   });
   wc.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
     if (code === -3) return;
@@ -837,6 +911,7 @@ function ensureView() {
     if (!isMainFrame) return;
     logger.info('chat', 'did-navigate-in-page', { url: logger.sanitizeUrl(url) });
     cosmetics.injectFrameStyles(wc).catch(() => {});
+    if (isChatPanelUrl(url)) scheduleDomDiagnostic(wc, 'chat');
     // Ждём, пока доиграет переход: в момент анимации колонки ещё сдвинуты,
     // и замер поехавших кнопок расширил бы панель зря.
     if (ctx.chatView === view && ctx.chatOpen) scheduleFit(view, { immediate: false });
@@ -1080,6 +1155,7 @@ module.exports = {
   dispose,
   resetView,
   interceptNavigation,
+  isChatPanelUrl,
   setWidth,
   toggleDock,
   sendFiles,

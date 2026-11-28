@@ -32,6 +32,12 @@ const ALLOWED_PERMISSIONS = new Set([
 
 const preparedSessions = new Set();
 
+const INFRA_STORAGE_PERMISSIONS = new Set([
+  'storage-access',
+  'top-level-storage-access',
+  'persistent-storage',
+]);
+
 /** Разрешения выдаём только самому TikTok, а не любому хосту в этой сессии. */
 function isTrustedOrigin(url) {
   return isTikTokUrl(url);
@@ -59,12 +65,18 @@ function isTikTokInfraUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
     if (!/^(?:https?|wss?):$/i.test(parsed.protocol)) return false;
-    return /(?:^|\.)(?:tiktok|tiktokv|byteoversea|ttwstatic|tiktokcdn(?:-us)?)\.com$/i.test(
+    return /(?:^|\.)(?:(?:tiktok|tiktokv|byteoversea|ttwstatic|tiktokcdn(?:-us)?)\.com|tiktokw\.us)$/i.test(
       parsed.hostname,
     );
   } catch {
     return false;
   }
+}
+
+function permissionAllowed(permission, origin) {
+  if (!ALLOWED_PERMISSIONS.has(permission)) return false;
+  if (isTrustedOrigin(origin)) return true;
+  return INFRA_STORAGE_PERMISSIONS.has(permission) && isTikTokInfraUrl(origin);
 }
 
 function isDiagnosticEndpoint(rawUrl) {
@@ -253,7 +265,7 @@ function prepareSession(partition) {
       });
       return callback(false);
     }
-    const allowed = isTrustedOrigin(origin);
+    const allowed = permissionAllowed(permission, origin);
     logger.info('perm', allowed ? 'request granted' : 'request denied (untrusted)', {
       permission,
       origin: logger.sanitizeUrl(origin),
@@ -263,8 +275,8 @@ function prepareSession(partition) {
 
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
     const origin = requestingOrigin || wc?.getURL() || '';
-    const allowed = ALLOWED_PERMISSIONS.has(permission) && isTrustedOrigin(origin);
-    if (!allowed && isTikTokUrl(origin)) {
+    const allowed = permissionAllowed(permission, origin);
+    if (!allowed && (isTikTokUrl(origin) || isTikTokInfraUrl(origin))) {
       logger.throttled(
         `perm-check:${permission}`,
         10_000,
