@@ -20,6 +20,7 @@ const { isTikTokUrl, isTikTokAuthUrl, isOAuthPopupUrl } = require('./shared');
 
 let target = null;
 let desired = false;
+let md3Enabled = true;
 /** Владение отладчиком по конкретному WebContents (лента и чат раздельно). */
 const ownedByWc = new WeakSet();
 // Переключения и sync после перезагрузки идут через одну очередь: быстрые
@@ -37,12 +38,16 @@ function alive(wc) {
  * активная сессия отладчика на страницах паспорта мешает навигации и
  * провоцирует ложные срабатывания антибот-проверок.
  */
-function shouldAttachForUrl(rawUrl) {
+function shouldAttachForUrl(rawUrl, md3On = md3Enabled) {
   const text = String(rawUrl || '').trim();
   if (!text || /^about:/i.test(text)) return false;
   if (isTikTokAuthUrl(text)) return false;
   if (!isTikTokUrl(text) && isOAuthPopupUrl(text)) return false;
   if (isTikTokUrl(text)) {
+    // При активном MD3-оформлении оболочка сама перекрашивает страницы TikTok,
+    // включая Studio и Business Suite; встроенный auto dark Chromium в этом
+    // случае лишь расходится с getComputedStyle и оставляет чёрный текст.
+    if (md3On) return false;
     try {
       const parsed = new URL(text);
       if (parsed.hostname === 'www.tiktok.com' || parsed.hostname === 'm.tiktok.com') {
@@ -133,8 +138,13 @@ function suspend(wc = target) {
   return apply(wc, false);
 }
 
+/** Сообщить, включено ли перекрашивание MD3 (на доменах TikTok заменяет auto dark). */
+function setMd3Enabled(on) {
+  md3Enabled = Boolean(on);
+}
+
 function isEnabled() {
   return desired;
 }
 
-module.exports = { setEnabled, sync, suspend, isEnabled };
+module.exports = { setEnabled, setMd3Enabled, sync, suspend, isEnabled };

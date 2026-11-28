@@ -709,7 +709,12 @@ const NATIVE_NAV_HIDE_JS = `(() => {
       document.querySelectorAll(
         '[data-e2e^="nav-"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"], a[href="/live"], a[href="/upload"]',
       ),
-    ).filter((el, _idx, all) => !all.some((other) => other !== el && other.contains(el)));
+    ).filter((el, _idx, all) => {
+      if (all.some((other) => other !== el && other.contains(el))) return false;
+      if (el.closest(CHAT_GUARD)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.left <= 320;
+    });
     if (anchors.length < 2) return;
     for (const anchor of anchors) {
       if (anchor.closest('[role="dialog"], header, [role="banner"]')) continue;
@@ -1500,6 +1505,7 @@ function applyThemeMode(mode, { reload = true } = {}) {
   if (chatWc && !chatWc.isDestroyed()) apply(chatWc);
 
   if (reload && nextDark !== prevDark) {
+    autoTheme.setMd3Enabled(isEnabled('md3-design'));
     const views = [ctx.view?.webContents, chatWc].filter((wc) => wc && !wc.isDestroyed());
     for (const wc of views) autoTheme.setEnabled(wc, nextDark).catch(() => {});
     const ses = ctx.view?.webContents?.session || ctx.chatView?.webContents?.session;
@@ -1616,9 +1622,15 @@ function toggle(id) {
   writeState({ cosmetics: { ...settings(), [id]: next } });
   setCosmeticsState(effectiveSettings());
   if (id === 'rainbow-theme') syncThemeContext();
+  if (id === 'md3-design') autoTheme.setMd3Enabled(next);
   apply();
   const chatWc = ctx.chatView?.webContents;
   if (chatWc && !chatWc.isDestroyed()) apply(chatWc);
+  if (id === 'md3-design') {
+    for (const wc of [ctx.view?.webContents, chatWc]) {
+      if (wc && !wc.isDestroyed()) autoTheme.sync(wc).catch(() => {});
+    }
+  }
 
   if (id === 'rainbow-theme' || id === 'hide-live-nav' || id === 'hide-drama-nav') {
     pushState();
@@ -1652,6 +1664,7 @@ if (ctx.themeRandomOnStart) {
 ctx.themeCustom = getThemeCustom();
 ctx.themeRainbow = getThemeRainbow();
 setCosmeticsState(effectiveSettings());
+autoTheme.setMd3Enabled(isEnabled('md3-design'));
 syncThemeContext();
 
 try {

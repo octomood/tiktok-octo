@@ -582,6 +582,10 @@ const COMPONENT_CSS = `
     margin-bottom: 3px !important;
   }
 
+  :is([class*="DivSideNavContainer"], [${SURFACE_ATTR}="sidenav"]) {
+    color: var(--octo-md-on-surface-variant) !important;
+  }
+
   :is([class*="DivSideNavContainer"], [${SURFACE_ATTR}="sidenav"]) li,
   :is([class*="DivSideNavContainer"], [${SURFACE_ATTR}="sidenav"]) ul {
     border: 0 !important;
@@ -2370,9 +2374,10 @@ const COMPONENT_CSS = `
 
   /* --- Disabled-кнопки, поля ввода (без «скобок» по краям), переключатели, настройки --- */
   button:disabled:not([id^="octo-"]):not([class*="PlayOverlay"]):not([class*="VideoMask"]):not([class*="ClickArea"]):not([class*="Player"] button),
-  [role="button"][aria-disabled="true"]:not([id^="octo-"]):not([class*="PlayOverlay"]):not([class*="Player"] *) {
+  [role="button"][aria-disabled="true"]:not([id^="octo-"]):not([class*="PlayOverlay"]):not([class*="Player"] *),
+  a[aria-disabled="true"]:not([id^="octo-"]):not([class*="PlayOverlay"]):not([class*="Player"] *) {
     background-color: color-mix(in srgb, var(--octo-md-on-surface) 12%, transparent) !important;
-    color: color-mix(in srgb, var(--octo-md-on-surface) 38%, transparent) !important;
+    color: color-mix(in srgb, var(--octo-md-on-surface) 58%, transparent) !important;
     border-color: transparent !important;
     box-shadow: none !important;
     filter: none !important;
@@ -2382,9 +2387,11 @@ const COMPONENT_CSS = `
 
   :is(
     button:disabled:not([id^="octo-"]):not([class*="PlayOverlay"]):not([class*="VideoMask"]):not([class*="ClickArea"]):not([class*="Player"] button),
-    [role="button"][aria-disabled="true"]:not([id^="octo-"]):not([class*="PlayOverlay"]):not([class*="Player"] *)
+    [role="button"][aria-disabled="true"]:not([id^="octo-"]):not([class*="PlayOverlay"]):not([class*="Player"] *),
+    a[aria-disabled="true"]:not([id^="octo-"]):not([class*="PlayOverlay"]):not([class*="Player"] *)
   ) :where(span, div, p, strong, svg) {
-    color: color-mix(in srgb, var(--octo-md-on-surface) 38%, transparent) !important;
+    color: color-mix(in srgb, var(--octo-md-on-surface) 58%, transparent) !important;
+    opacity: 1 !important;
   }
 
   [${ACCENT_ATTR}="primary-text"] {
@@ -3008,7 +3015,28 @@ function syncScript(dark = true, amoled = false) {
       let onMedia = false;
       while (cur && cur.nodeType === 1) {
         const planned = nextSurface ? nextSurface.get(cur) : null;
-        if (planned && planned !== 'page' && planned !== 'video-stage' && planned !== 'live-stage') {
+        if (planned === 'page') {
+          // Подложка page делает фон элемента прозрачным; при замере (beginProbe)
+          // там ещё видна исходная белая подложка сайта, поэтому пропускаем сам узел
+          // и берём реальный фон родителя / body.
+          cur = cur.parentElement || (cur.parentNode && cur.parentNode.host ? cur.parentNode.host : null);
+          continue;
+        }
+        if (planned === 'video-stage') {
+          base =
+            MODE === 'dark'
+              ? (AMOLED ? { r: 0, g: 0, b: 0, a: 1 } : { r: 20, g: 18, b: 24, a: 1 })
+              : { r: 230, g: 225, b: 235, a: 1 };
+          break;
+        }
+        if (planned === 'live-stage') {
+          base =
+            MODE === 'dark'
+              ? (AMOLED ? { r: 0, g: 0, b: 0, a: 1 } : { r: 15, g: 13, b: 20, a: 1 })
+              : { r: 246, g: 241, b: 248, a: 1 };
+          break;
+        }
+        if (planned) {
           base = plannedSurfaceBg(planned);
           break;
         }
@@ -3149,14 +3177,26 @@ function syncScript(dark = true, amoled = false) {
     const observedRails = new WeakSet();
     let railObserver = null;
 
+    const CHAT_GUARD_SELECTOR =
+      '[' +
+      CHAT_LAYOUT +
+      '], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="DivChatMain" i]';
+
     const findSidebars = () => {
-      const result = new Set(document.querySelectorAll('[class*="DivSideNavContainer"]'));
+      const result = new Set(
+        Array.from(document.querySelectorAll('[class*="DivSideNavContainer"]')).filter(
+          (el) => !el.matches(CHAT_GUARD_SELECTOR) && !el.querySelector(CHAT_GUARD_SELECTOR),
+        ),
+      );
       const navAnchors = Array.from(
         document.querySelectorAll(
           '[data-e2e^="nav-"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"], a[href="/live"], a[href="/messages"], a[href="/upload"]',
         ),
       ).filter((el) => {
-        if (el.id?.startsWith('octo-') || el.closest('[' + SURFACE + '="drawer"], [role="dialog"], header, [role="banner"]')) {
+        if (
+          el.id?.startsWith('octo-') ||
+          el.closest('[' + SURFACE + '="drawer"], [role="dialog"], header, [role="banner"], ' + CHAT_GUARD_SELECTOR)
+        ) {
           return false;
         }
         const r = el.getBoundingClientRect();
@@ -3174,7 +3214,10 @@ function syncScript(dark = true, amoled = false) {
             cur.id !== 'app' &&
             cur.id !== 'root'
           ) {
-            if (cur.matches('main, [role="main"], .live-room-container') || cur.querySelector('main, [role="main"], [data-e2e="live-room-content"], video')) {
+            if (
+              cur.matches('main, [role="main"], .live-room-container, ' + CHAT_GUARD_SELECTOR) ||
+              cur.querySelector('main, [role="main"], [data-e2e="live-room-content"], video, ' + CHAT_GUARD_SELECTOR)
+            ) {
               break;
             }
             const r = cur.getBoundingClientRect();
@@ -3680,11 +3723,16 @@ function syncScript(dark = true, amoled = false) {
         Boolean(el.querySelector('[data-e2e^="nav-"], a[href]'));
       // Вложенный iframe (например, Business Suite) проверяем раньше всего остального,
       // чтобы позднее появление iframe всегда перебивало ранние обёртки/заглушки.
+      // Берём только настоящие фреймы сообщений/Business Suite, чтобы случайный
+      // служебный или рекламный iframe не скрыл список переписок на /messages.
       let workspace = null;
       let isBusinessFrame = false;
       for (const frame of document.querySelectorAll('iframe')) {
         const src = frame.getAttribute('src') || '';
-        if (/(?:recaptcha|hcaptcha|turnstile|arkoselabs|stripe|paypal|accounts\\.)/i.test(src)) {
+        const isChatIframe = /(?:business-suite|business\\.tiktok|web[-_]?dm|\\/messages|\\/inbox|\\/im\\/)/i.test(
+          src,
+        );
+        if (!isChatIframe && frame.getAttribute(CHAT_LAYOUT) !== 'frame') {
           continue;
         }
         const r = frame.getBoundingClientRect();
@@ -4964,9 +5012,9 @@ function syncScript(dark = true, amoled = false) {
       (r.top >= -4 &&
         r.top <= 110 &&
         r.bottom <= 145 &&
-        r.width <= 240 &&
+        r.width <= 320 &&
         r.height <= 64 &&
-        !svg.closest('main, [role="main"], [class*="Video"], [class*="Player"], [class*="Card"], [class*="Item"]'));
+        !svg.closest('main, [role="main"], [class*="Video"], [class*="Player"]'));
 
     const checkSvgContrast = (svg, iconWrites, bgCache, mediaRects, strictPlayer = false) => {
       if (!(svg instanceof Element) || svg.id?.startsWith('octo-')) return;
@@ -5045,7 +5093,7 @@ function syncScript(dark = true, amoled = false) {
           iconWrites.set(p, prefix + 'stroke');
         }
       };
-      for (const p of svg.querySelectorAll('g, path, circle, rect, line, polyline, polygon, ellipse, use')) {
+      for (const p of svg.querySelectorAll('g, path, circle, rect, line, polyline, polygon, ellipse, use, text, tspan')) {
         checkShape(p);
         if (p.tagName && p.tagName.toLowerCase() === 'use') {
           const ref = (p.getAttribute('href') || p.getAttribute('xlink:href') || '').trim();
@@ -5056,10 +5104,10 @@ function syncScript(dark = true, amoled = false) {
                 ? rootNode.getElementById(ref.slice(1))
                 : null) || document.getElementById(ref.slice(1));
             if (target) {
-              if (target.matches('g, path, circle, rect, line, polyline, polygon, ellipse')) {
+              if (target.matches('g, path, circle, rect, line, polyline, polygon, ellipse, text, tspan')) {
                 checkShape(target);
               }
-              for (const tp of target.querySelectorAll('g, path, circle, rect, line, polyline, polygon, ellipse')) {
+              for (const tp of target.querySelectorAll('g, path, circle, rect, line, polyline, polygon, ellipse, text, tspan')) {
                 checkShape(tp);
               }
             }
@@ -5975,7 +6023,7 @@ function syncScript(dark = true, amoled = false) {
           const r = svg.getBoundingClientRect();
           if (r.width <= 0 || r.height <= 0) continue;
           const inHdr = isTopHeaderSvg(svg, r);
-          if (inHdr ? (r.width > 240 || r.height > 64) : (r.width > 72 || r.height > 72)) {
+          if (inHdr ? (r.width > 320 || r.height > 64) : (r.width > 72 || r.height > 72)) {
             continue;
           }
           checkSvgContrast(svg, nextContrastIcons, bgCache, mediaRects, false);

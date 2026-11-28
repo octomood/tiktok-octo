@@ -24,6 +24,10 @@ const ALLOWED_PERMISSIONS = new Set([
   // Выбор аудиовыхода: setSinkId для конкретного устройства требует этого
   // разрешения. Захвата звука оно не даёт — только выбор, куда его выводить.
   'speaker-selection',
+  // Нужны веб-мессенджеру и встроенным экранам на доверенных доменах TikTok.
+  'storage-access',
+  'top-level-storage-access',
+  'persistent-storage',
 ]);
 
 const preparedSessions = new Set();
@@ -50,10 +54,33 @@ function applySpellChecker(ses) {
   }
 }
 
+function isTikTokInfraUrl(rawUrl) {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (!/^(?:https?|wss?):$/i.test(parsed.protocol)) return false;
+    return /(?:^|\.)(?:tiktok|tiktokv|byteoversea|ttwstatic|tiktokcdn(?:-us)?)\.com$/i.test(
+      parsed.hostname,
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isDiagnosticEndpoint(rawUrl) {
-  if (!rawUrl || !/^https:/i.test(rawUrl)) return false;
-  if (!isTikTokUrl(rawUrl)) return isOAuthPopupUrl(rawUrl);
-  return /\/(?:passport|login|signup|register|oauth|messages|inbox|business-suite|im\/|api\/v\d+\/im)/i.test(
+  if (!rawUrl) return false;
+  if (/^wss?:/i.test(rawUrl)) return isTikTokInfraUrl(rawUrl);
+  if (!/^https:/i.test(rawUrl)) return false;
+  if (!isTikTokUrl(rawUrl)) {
+    if (isOAuthPopupUrl(rawUrl)) return true;
+    return (
+      isTikTokInfraUrl(rawUrl) &&
+      /(?:im-api|frontier|web_dm|\/im\/|\/v\d+\/(?:message|conversation|user|stranger|token))/i.test(
+        rawUrl,
+      )
+    );
+  }
+  return /(?:im-api|frontier|web_dm|\/passport|\/login|\/signup|\/register|\/oauth|\/messages|\/inbox|\/business-suite|\/im\/|\/api\/v\d+\/im|\/v\d+\/(?:message|conversation|stranger|token))/i.test(
     rawUrl,
   );
 }
@@ -112,7 +139,7 @@ function headerValuesCount(headers, targetLower) {
 }
 
 function installNetworkDiagnostics(ses) {
-  const filter = { urls: ['https://*/*', 'http://*/*'] };
+  const filter = { urls: ['https://*/*', 'http://*/*', 'wss://*/*', 'ws://*/*'] };
 
   ses.webRequest.onBeforeRedirect(filter, (details) => {
     const isFrame = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
@@ -145,6 +172,15 @@ function installNetworkDiagnostics(ses) {
         url: logger.sanitizeUrl(details.url),
         fromCache: details.fromCache,
       });
+    } else if (code >= 400 && isTikTokInfraUrl(details.url)) {
+      logger.throttled(
+        `net-http-infra:${code}:${details.resourceType}:${logger.sanitizeUrl(details.url)}`,
+        3000,
+        'WARN',
+        'net:http',
+        `HTTP ${code} ${details.method} ${details.resourceType}`,
+        { url: logger.sanitizeUrl(details.url), fromCache: details.fromCache },
+      );
     } else if (isFrame && isAuthHost(details.url)) {
       logger.info('net:auth', `HTTP ${code} ${details.method} ${details.resourceType}`, {
         url: logger.sanitizeUrl(details.url),
@@ -176,11 +212,11 @@ function installNetworkDiagnostics(ses) {
       });
       return;
     }
-    if (isTikTokUrl(details.url)) {
+    if (isTikTokInfraUrl(details.url)) {
       logger.throttled(
-        `net-err:${details.error}:${details.resourceType}`,
+        `net-err:${details.error}:${details.resourceType}:${logger.sanitizeUrl(details.url)}`,
         5000,
-        'DEBUG',
+        'WARN',
         'net:err',
         `${details.error} ${details.resourceType}`,
         { url: logger.sanitizeUrl(details.url) },
@@ -226,8 +262,19 @@ function prepareSession(partition) {
   });
 
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
-    if (!ALLOWED_PERMISSIONS.has(permission)) return false;
-    return isTrustedOrigin(requestingOrigin || wc?.getURL() || '');
+    const origin = requestingOrigin || wc?.getURL() || '';
+    const allowed = ALLOWED_PERMISSIONS.has(permission) && isTrustedOrigin(origin);
+    if (!allowed && isTikTokUrl(origin)) {
+      logger.throttled(
+        `perm-check:${permission}`,
+        10_000,
+        'DEBUG',
+        'perm',
+        'permissionCheck denied',
+        { permission, origin: logger.sanitizeUrl(origin) },
+      );
+    }
+    return allowed;
   });
 
   // Загрузки: системный диалог сохранения + очередь и прогресс в панели.

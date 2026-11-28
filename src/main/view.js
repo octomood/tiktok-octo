@@ -597,6 +597,9 @@ function createView(urlOverride) {
     ) {
       logAuthCookieSummary(ses, `page-load:${logger.sanitizeUrl(loadedUrl)}`);
     }
+    if (/\/(?:messages|inbox)(?:\/|$)/i.test(loadedUrl)) {
+      chat.scheduleDomDiagnostic(wc, 'view');
+    }
     // did-finish-load приходит и после сетевой ошибки, когда документ пустой.
     // В этом случае оставляем свой экран и не сбрасываем счётчик повторов.
     if (loadFailed) {

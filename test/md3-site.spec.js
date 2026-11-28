@@ -1911,6 +1911,42 @@ test('MD3 на странице сообщений: подложки не миг
     expect(lazyFrameDims.frameLeft).toBe(0);
     expect(lazyFrameDims.frameWidth).toBeGreaterThanOrEqual(lazyFrameDims.winWidth - 2);
 
+    // 9.10. Посторонний служебный iframe на /messages не прячет левую колонку переписок,
+    // а findSidebars не помечает DivConversationList как скрываемый sidenav.
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div class="DivBodyContainer" id="safeChatShell" style="display:flex;width:100vw;height:420px;">
+          <div class="DivConversationList" id="safeChatList" style="width:280px;height:100%;">
+            <a href="/foryou">Foryou</a>
+            <a href="/explore">Explore</a>
+            <a href="/following">Following</a>
+          </div>
+          <div class="DivChatMain" id="safeChatMain" style="flex:1;height:100%;">
+            <iframe id="auxFrame" src="https://example.invalid/widget" style="width:240px;height:240px;border:0;"></iframe>
+          </div>
+        </div>
+      `;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(
+      await site.evaluate(() => ({
+        listDisplay: getComputedStyle(document.getElementById('safeChatList')).display,
+        listSurface: document.getElementById('safeChatList').getAttribute('data-octo-md3-surface'),
+        listLayout: document
+          .getElementById('safeChatList')
+          .getAttribute('data-octo-md3-chat-layout'),
+        auxFrameLayout: document
+          .getElementById('auxFrame')
+          .getAttribute('data-octo-md3-chat-layout'),
+      })),
+    ).toEqual({
+      listDisplay: 'block',
+      listSurface: null,
+      listLayout: expect.not.stringMatching(/^hidden$/),
+      auxFrameLayout: null,
+    });
+
     // 10. Контраст текста и иконок: --const-text-primary, нижняя панель плеера
     // вне DivBasicPlayerWrapper (пауза, 1.0x, CC-контур, звук, <use>, Animation),
     // плашка над автором и ИИ-метка с opacity-подложкой, устойчивые к повторному скану.
@@ -2013,6 +2049,58 @@ test('MD3 на странице сообщений: подложки не миг
         volFill: 'rgb(221, 210, 224)',
         pipPath: 'rgb(221, 210, 224)',
         aiLabelText: 'rgb(221, 210, 224)',
+      });
+
+    // 10.1. TikTok Studio (/tiktokstudio/upload): внешний белый контейнер превращается
+    // в прозрачный surface="page", но тёмный текст левого меню, логотипа SVG и
+    // отключённых кнопок всё равно остаётся читаемым на тёмном фоне.
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div id="app">
+          <div id="studioShell" style="width:100vw;height:100vh;background:#ffffff;display:flex;">
+            <aside id="studioLeftNav" style="width:220px;height:100%;padding:12px;">
+              <div class="HeaderLogoItem">
+                <svg id="studioBrandSvg" width="180" height="28" viewBox="0 0 180 28">
+                  <path id="studioNoteRed" d="M8 4v14a4 4 0 1 1-4-4" fill="#fe2c55" />
+                  <text id="studioWordmarkText" x="28" y="20" fill="#161823">TikTok Studio</text>
+                </svg>
+              </div>
+              <span id="studioSectionLabel" style="display:block;color:rgb(22, 24, 35);">ОСНОВНОЕ</span>
+              <div id="studioNavHome" style="color:rgb(22, 24, 35);">Главная</div>
+            </aside>
+            <div style="flex:1;padding:24px;">
+              <button type="button" id="studioPublishDisabled" disabled style="color:rgb(22, 24, 35);">
+                <span id="studioPublishLabel" style="color:rgb(22, 24, 35);opacity:0.4;">Опубликовать</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      window.history.pushState({}, '', '/tiktokstudio/upload');
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => ({
+          shellSurface: document
+            .getElementById('studioShell')
+            .getAttribute('data-octo-md3-surface'),
+          sectionFg: getComputedStyle(document.getElementById('studioSectionLabel')).color,
+          homeFg: getComputedStyle(document.getElementById('studioNavHome')).color,
+          wordmarkFill: getComputedStyle(document.getElementById('studioWordmarkText')).fill,
+          noteRedFill: getComputedStyle(document.getElementById('studioNoteRed')).fill,
+          disabledColor: getComputedStyle(document.getElementById('studioPublishLabel')).color,
+          disabledOpacity: getComputedStyle(document.getElementById('studioPublishLabel')).opacity,
+        })),
+      )
+      .toEqual({
+        shellSurface: 'page',
+        sectionFg: 'rgb(221, 210, 224)',
+        homeFg: 'rgb(221, 210, 224)',
+        wordmarkFill: 'rgb(221, 210, 224)',
+        noteRedFill: 'rgb(254, 44, 85)',
+        disabledColor: expect.not.stringMatching(/^rgb\(22, 24, 35\)$/),
+        disabledOpacity: '1',
       });
 
     // 11. Активные лайки, избранное (undefined-icon / favorite-icon) и лайки в комментариях:

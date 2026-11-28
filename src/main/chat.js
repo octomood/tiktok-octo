@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { ipcMain, WebContentsView } = require('electron');
+const { ipcMain, WebContentsView, webFrameMain } = require('electron');
 const {
   ctx,
   layout,
@@ -657,6 +657,58 @@ function injectPanelFrameStyles(wc) {
   }
 }
 
+const domDiagTimers = new WeakMap();
+
+const MESSAGES_DOM_DIAG_SCRIPT = `(() => {
+  const rect = (el) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left) };
+  };
+  const listEl = document.querySelector(
+    '[class*="DivConversationList" i], [class*="SessionList" i], [class*="ConversationList" i], [class*="ChatList" i], [class*="InboxList" i]',
+  );
+  const mainEl = document.querySelector(
+    '[class*="DivChatMain" i], [class*="DivMessageContainer" i], [class*="ChatArea" i]',
+  );
+  const frames = Array.from(document.querySelectorAll('iframe')).filter((f) => {
+    const r = f.getBoundingClientRect();
+    return r.width >= 40 || r.height >= 40;
+  }).length;
+  return {
+    innerW: window.innerWidth,
+    innerH: window.innerHeight,
+    scrollW: document.documentElement ? document.documentElement.scrollWidth : 0,
+    chatItems: document.querySelectorAll('[data-e2e="chat-list-item"]').length,
+    listRect: rect(listEl),
+    listDisplay: listEl ? getComputedStyle(listEl).display : '',
+    mainRect: rect(mainEl),
+    hiddenLayout: document.querySelectorAll('[data-octo-md3-chat-layout="hidden"]').length,
+    hiddenSidenav: document.querySelectorAll('[data-octo-md3-surface="sidenav"], [data-octo-native-sidenav="1"]').length,
+    visibleFrames: frames,
+  };
+})()`;
+
+/** Безопасная сводка геометрии /messages без текста и личных данных. */
+function scheduleDomDiagnostic(wc, scope = 'chat') {
+  if (!wc || wc.isDestroyed()) return;
+  const prev = domDiagTimers.get(wc);
+  if (prev) clearTimeout(prev);
+  const timer = setTimeout(() => {
+    domDiagTimers.delete(wc);
+    if (!wc || wc.isDestroyed()) return;
+    const target = wc.mainFrame || wc;
+    target
+      .executeJavaScript(MESSAGES_DOM_DIAG_SCRIPT, false)
+      .then((info) => {
+        if (info) logger.info(scope, 'messages DOM summary', info);
+      })
+      .catch(() => {});
+  }, 1500);
+  if (typeof timer.unref === 'function') timer.unref();
+  domDiagTimers.set(wc, timer);
+}
+
 function applyChatStyles(wc) {
   if (!wc || wc.isDestroyed()) return;
 
@@ -722,6 +774,7 @@ function ensureView() {
     logger.info('chat', 'did-finish-load', { url: logger.sanitizeUrl(wc.getURL()) });
     applyChatStyles(wc);
     scheduleFit(view);
+    if (isMessagesUrl(wc.getURL())) scheduleDomDiagnostic(wc, 'chat');
   });
   wc.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
     if (code === -3) return;
@@ -738,9 +791,23 @@ function ensureView() {
     }, 1200);
     scheduleFit(view);
   });
-  wc.on('did-frame-finish-load', (_event, isMainFrame) => {
+  wc.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
     if (!isMainFrame) {
-      logger.debug('chat', 'subframe finished load', { url: logger.sanitizeUrl(wc.getURL()) });
+      let frameUrl = '';
+      try {
+        frameUrl = webFrameMain.fromId(frameProcessId, frameRoutingId)?.url || '';
+      } catch {
+        frameUrl = '';
+      }
+      const cleanFrame = logger.sanitizeUrl(frameUrl) || 'unknown';
+      logger.throttled(
+        `chat-subframe:${cleanFrame}`,
+        2000,
+        'DEBUG',
+        'chat',
+        'subframe finished load',
+        { url: logger.sanitizeUrl(wc.getURL()), frame: cleanFrame },
+      );
       injectPanelFrameStyles(wc);
       cosmetics.injectFrameStyles(wc).catch(() => {});
       if (ctx.chatView === view && ctx.chatOpen) scheduleFit(view, { immediate: false });
@@ -1017,4 +1084,5 @@ module.exports = {
   toggleDock,
   sendFiles,
   syncPrefs,
+  scheduleDomDiagnostic,
 };
