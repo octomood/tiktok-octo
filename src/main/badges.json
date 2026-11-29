@@ -28,7 +28,7 @@
     "translator": {
       "icon": "45_globe_web",
       "title": "Переводчик",
-      "description": "Выдается за помощь с локализацией и переводами интерфейса TikTok Octo",
+      "description": "За помощь с локализацией и переводами интерфейса TikTok Octo",
       "accent": "secondary"
     },
     "supporter": {
@@ -40,7 +40,7 @@
     "bug_hunter": {
       "icon": "03_bug_radar",
       "title": "Искатель багов",
-      "description": "Выдается за активную помощь в нахождении багов",
+      "description": "За активную помощь в нахождении багов клиента",
       "accent": "primary"
     },
     "tester": {
@@ -82,8 +82,8 @@
       "description": "Создатель и разработчик TikTok Octo",
       "accent": "primary"
     },
-    "masterofdetonators": {
-      "role": "dev"
+    "pashahatsune": {
+      "role": "bug_hunter"
     }
   }
 }
