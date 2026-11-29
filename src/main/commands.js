@@ -16,7 +16,7 @@ const {
   sendToWindow,
 } = require('./app-context');
 const { writeState } = require('./store');
-const { HOME_URL, isTikTokUrl } = require('./shared');
+const { HOME_URL, PARTITION, isTikTokUrl, isTikTokAuthUrl } = require('./shared');
 const { openExternal } = require('./links');
 const { refreshTrayMenu } = require('./tray');
 const { showAbout } = require('./about');
@@ -67,6 +67,7 @@ const downloadsWindow = require('./downloads-window');
 const profiles = require('./profiles');
 const history = require('./history');
 const creatorNotes = require('./creator-notes');
+const profileRoute = require('./profile-route');
 const { showMessageBox } = require('./dialogs');
 const logger = require('./logger');
 // Ступени масштаба как в браузерах.
@@ -152,19 +153,261 @@ const SIDE_NAV_FALLBACKS = {
   'short-drama': 'https://www.tiktok.com/short-drama',
   live: 'https://www.tiktok.com/live',
   upload: 'https://www.tiktok.com/upload',
-  profile: 'https://www.tiktok.com/login',
 };
+
+function loadFreshProfileUrl(wc, url) {
+  wc.session
+    ?.clearStorageData({ origin: 'https://www.tiktok.com', storages: ['cachestorage'] })
+    .catch(() => {})
+    .finally(() => {
+      if (!wc.isDestroyed()) {
+        wc.loadURL(url, { extraHeaders: profileRoute.NO_CACHE_HEADERS }).catch((err) => {
+          logger.warn('sidenav', 'profile loadURL failed', { err: err?.message });
+        });
+      }
+    });
+}
+
+function reloadFreshProfile(wc) {
+  wc.session
+    ?.clearStorageData({ origin: 'https://www.tiktok.com', storages: ['cachestorage'] })
+    .catch(() => {})
+    .finally(() => {
+      if (!wc.isDestroyed()) wc.reloadIgnoringCache();
+    });
+}
+
+const PROFILE_RESOLVE_URL = isTikTokUrl(HOME_URL) ? HOME_URL : 'https://www.tiktok.com/foryou';
+
+async function openProfileRoute(wc) {
+  if (!wc || wc.isDestroyed()) return;
+  find.close({ focusView: false });
+  if (ctx.panelOpen) {
+    setPanelOpen(false);
+    player.watchPanel(false);
+  }
+  if (ctx.pluginsOpen) setPluginsOpen(false);
+
+  const currentUrl = wc.getURL();
+  const partition = profiles.activePartition() || PARTITION;
+  const loggedIn = await profileRoute.hasAuthCookies(wc.session);
+  if (!loggedIn) profileRoute.clearKnownProfilePath(partition);
+  profileRoute.setPendingRedirect(wc, false);
+
+  if (!isTikTokUrl(currentUrl)) {
+    const known = loggedIn ? profileRoute.getKnownProfilePath(partition) : '';
+    if (known) {
+      logger.info('sidenav', 'profile from non-TikTok URL using cached handle');
+      loadFreshProfileUrl(wc, `https://www.tiktok.com${known}`);
+    } else if (loggedIn) {
+      logger.info('sidenav', 'profile from non-TikTok URL resolving via home');
+      profileRoute.setPendingRedirect(wc, true);
+      wc.loadURL(PROFILE_RESOLVE_URL).catch(() => {});
+    } else {
+      wc.loadURL('https://www.tiktok.com/login').catch(() => {});
+    }
+    try {
+      wc.focus();
+    } catch {
+      /* view закрывается */
+    }
+    return;
+  }
+
+  try {
+    const result = await wc.executeJavaScript(
+      `(() => {
+        const loggedIn = ${JSON.stringify(loggedIn)};
+        const isLoginHref = (href) =>
+          /^\\/(?:login|signup|register|passport|auth|verify)(?:\\/|$)/i.test(String(href || '')) ||
+          /^https?:\\/\\/[^/]+\\/(?:login|signup|register|passport|auth|verify)(?:\\/|$)/i.test(String(href || ''));
+        const cleanHandle = (raw) => {
+          const text = String(raw || '').trim().replace(/^@+/, '');
+          if (!/^[a-zA-Z0-9._]{1,64}$/.test(text)) return '';
+          if (/^(?:login|signup|register|passport|auth|verify)$/i.test(text)) return '';
+          return '/@' + text;
+        };
+        const pathFromHref = (href) => {
+          if (!href) return '';
+          try {
+            const u = new URL(href, location.origin);
+            if (u.hostname && u.hostname !== 'tiktok.com' && !u.hostname.endsWith('.tiktok.com')) return '';
+            const m = /^\\/@([a-zA-Z0-9._]{1,64})(?:\\/?$)/.exec(u.pathname);
+            return m ? cleanHandle(m[1]) : '';
+          } catch {
+            return '';
+          }
+        };
+        const hrefOf = (el) => {
+          if (!el) return '';
+          const link = el.matches('a[href]') ? el : el.closest('a[href]') || el.querySelector('a[href]');
+          return link ? link.getAttribute('href') || '' : '';
+        };
+
+        let target = null;
+        let isLoginTarget = false;
+        let href = '';
+
+        const navProfile = document.querySelector('[data-e2e="nav-profile"]');
+        if (navProfile) {
+          const h = hrefOf(navProfile);
+          if (!loggedIn || !isLoginHref(h)) {
+            target = navProfile;
+            href = h;
+          }
+        }
+
+        if (!target) {
+          const scopes = document.querySelectorAll(
+            '[class*="DivSideNavContainer"], [data-octo-md3-surface="sidenav"], [data-octo-native-sidenav="1"], nav, aside',
+          );
+          for (const scope of scopes) {
+            for (const el of scope.querySelectorAll('a, button, [role="button"]')) {
+              if (el.id?.startsWith('octo-') || el.closest('[role="dialog"], [data-octo-md3-surface="drawer"]')) {
+                continue;
+              }
+              const h = hrefOf(el);
+              if (loggedIn && isLoginHref(h)) continue;
+              const label = (el.getAttribute('aria-label') || el.textContent || '').trim();
+              const p = pathFromHref(h);
+              if (/^(?:profile|профиль)$/i.test(label) || (p && !el.closest('[class*="DivUserContainer"], [class*="DivAccountItem"]'))) {
+                target = el;
+                href = h;
+                break;
+              }
+            }
+            if (target) break;
+          }
+        }
+
+        if (!target) {
+          const headerProfile = document.querySelector('[data-e2e="profile-icon"], header a[href^="/@"]');
+          if (headerProfile) {
+            const h = hrefOf(headerProfile);
+            if (!loggedIn || !isLoginHref(h)) {
+              target = headerProfile;
+              href = h;
+            }
+          }
+        }
+
+        let detectedPath = pathFromHref(href);
+        if (!detectedPath) {
+          try {
+            const uid =
+              window.__UNIVERSAL_DATA_FOR_REHYDRATION__?.__DEFAULT_SCOPE__?.['webapp.app-context']?.user
+                ?.uniqueId ||
+              window.SIGI_STATE?.AppContext?.appContext?.user?.uniqueId ||
+              '';
+            if (uid) detectedPath = cleanHandle(uid);
+          } catch {
+            /* нет данных гидрации */
+          }
+        }
+        if (!detectedPath && document.querySelector('[data-e2e="edit-profile-button"]')) {
+          detectedPath = pathFromHref(location.href);
+        }
+
+        if (!target && !detectedPath && !loggedIn) {
+          for (const sel of ['[data-e2e="top-login-button"]', '[data-e2e="nav-login-button"]']) {
+            const el = document.querySelector(sel);
+            if (el) {
+              target = el;
+              href = hrefOf(el);
+              isLoginTarget = true;
+              break;
+            }
+          }
+        }
+
+        const alreadyAtProfile = Boolean(
+          detectedPath && pathFromHref(location.href).toLowerCase() === detectedPath.toLowerCase(),
+        );
+        if (target && !alreadyAtProfile) target.click();
+
+        return {
+          clicked: Boolean(target && !alreadyAtProfile),
+          isLoginTarget,
+          href,
+          detectedPath,
+          alreadyAtProfile,
+        };
+      })()`,
+      true,
+    );
+
+    const detected = profileRoute.setKnownProfilePath(partition, result?.detectedPath);
+    const resolvedPath = detected || (loggedIn ? profileRoute.getKnownProfilePath(partition) : '');
+
+    if (resolvedPath && profileRoute.isOwnProfileUrl(currentUrl, resolvedPath)) {
+      logger.info('sidenav', 'already on own profile, reloading without cache');
+      reloadFreshProfile(wc);
+    } else if (result?.clicked) {
+      const clickedHref = String(result.href || '');
+      const nextUrl = resolvedPath
+        ? `https://www.tiktok.com${resolvedPath}`
+        : clickedHref.startsWith('/')
+          ? `https://www.tiktok.com${clickedHref}`
+          : isTikTokUrl(clickedHref)
+            ? clickedHref
+            : '';
+      logger.info('sidenav', 'clicked profile item', { hasResolvedPath: Boolean(resolvedPath) });
+      if (nextUrl && (!loggedIn || !isTikTokAuthUrl(nextUrl))) {
+        setTimeout(() => {
+          if (wc.isDestroyed()) return;
+          const nowUrl = wc.getURL();
+          if (nowUrl === currentUrl && nowUrl !== nextUrl) {
+            logger.info('sidenav', 'SPA profile click did not change URL, loading directly');
+            loadFreshProfileUrl(wc, nextUrl);
+          }
+        }, 260);
+      }
+    } else if (resolvedPath) {
+      logger.info('sidenav', 'opening resolved profile URL directly');
+      loadFreshProfileUrl(wc, `https://www.tiktok.com${resolvedPath}`);
+    } else if (loggedIn) {
+      logger.info(
+        'sidenav',
+        'logged-in session without handle on current page, resolving via home',
+      );
+      profileRoute.setPendingRedirect(wc, true);
+      wc.loadURL(PROFILE_RESOLVE_URL).catch(() => {});
+    } else {
+      logger.info('sidenav', 'not logged in, opening login');
+      wc.loadURL('https://www.tiktok.com/login').catch(() => {});
+    }
+  } catch (err) {
+    logger.warn('sidenav', 'profile probe failed', { err: err?.message });
+    const known = loggedIn ? profileRoute.getKnownProfilePath(partition) : '';
+    if (known) loadFreshProfileUrl(wc, `https://www.tiktok.com${known}`);
+    else if (loggedIn) {
+      profileRoute.setPendingRedirect(wc, true);
+      wc.loadURL(PROFILE_RESOLVE_URL).catch(() => {});
+    } else {
+      wc.loadURL('https://www.tiktok.com/login').catch(() => {});
+    }
+  }
+
+  try {
+    wc.focus();
+  } catch {
+    /* view закрывается */
+  }
+}
 
 /**
  * Переход по разделу из кастомного левого меню.
  *
  * Сначала пробуем кликнуть по скрытому SPA-пункту TikTok на текущей странице,
- * чтобы переключение прошло мгновенно без перезагрузки (и с актуальным `/@user`
- * для профиля или модалкой входа); если пункта нет или сайт ещё не загружен,
- * переходим по прямому URL.
+ * чтобы переключение прошло мгновенно без перезагрузки; если пункта нет или
+ * сайт ещё не загружен, переходим по прямому URL.
  */
 async function openSideNavRoute(wc, key) {
   if (!wc || wc.isDestroyed()) return;
+  if (key === 'profile') {
+    await openProfileRoute(wc);
+    return;
+  }
   const fallback = SIDE_NAV_FALLBACKS[key];
   if (!fallback) return;
 
@@ -194,7 +437,6 @@ async function openSideNavRoute(wc, key) {
           'short-drama': ['[data-e2e="nav-short-drama"]', 'a[href="/short-drama"]'],
           live: ['[data-e2e="nav-live"]', 'a[href="/live"]'],
           upload: ['[data-e2e="nav-upload"]', 'a[href="/upload"]'],
-          profile: ['[data-e2e="nav-profile"]', '[data-e2e="top-login-button"]', '[data-e2e="nav-login-button"]'],
         };
         const list = selectors[key] || [];
         let target = null;
@@ -274,6 +516,7 @@ function handleCommand(command, payload) {
       break;
     case 'reload':
       if (wc.isLoading()) wc.stop();
+      else if (profileRoute.isProfilePageUrl(wc.getURL())) reloadFreshProfile(wc);
       else wc.reload();
       break;
     case 'hardReload':

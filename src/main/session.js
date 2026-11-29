@@ -6,6 +6,7 @@ const downloads = require('./downloads');
 const region = require('./region');
 const { findAppLanguage } = require('./language-catalog');
 const { readState } = require('./store');
+const profileRoute = require('./profile-route');
 const logger = require('./logger');
 
 /**
@@ -123,6 +124,50 @@ function clientHintValues() {
   };
 }
 
+const profileRefreshTimers = new WeakMap();
+
+function scheduleProfileRefreshAfterUpdate(ses, attempt = 0) {
+  const prev = profileRefreshTimers.get(ses);
+  if (prev) clearTimeout(prev);
+  const timer = setTimeout(
+    async () => {
+      profileRefreshTimers.delete(ses);
+      try {
+        const wc = require('./app-context').ctx.view?.webContents;
+        if (!wc || wc.isDestroyed() || wc.session !== ses) return;
+        if (!profileRoute.isProfilePageUrl(wc.getURL())) return;
+        const modalOpen = await wc
+          .executeJavaScript(
+            'Boolean(document.querySelector(\'[role="dialog"], [aria-modal="true"]\'))',
+            false,
+          )
+          .catch(() => false);
+        if (modalOpen) {
+          if (attempt < 3) scheduleProfileRefreshAfterUpdate(ses, attempt + 1);
+          return;
+        }
+        logger.info('profile', 'reloading profile after update');
+        await ses
+          .clearStorageData({ origin: 'https://www.tiktok.com', storages: ['cachestorage'] })
+          .catch(() => {});
+        if (!wc.isDestroyed()) wc.reloadIgnoringCache();
+      } catch {
+        /* окно закрывается */
+      }
+    },
+    attempt === 0 ? 950 : 800,
+  );
+  if (typeof timer.unref === 'function') timer.unref();
+  profileRefreshTimers.set(ses, timer);
+}
+
+function isFreshProfileRequest(details) {
+  const url = details?.url || '';
+  if (!isTikTokUrl(url)) return false;
+  if (profileRoute.isProfileDetailApiUrl(url)) return true;
+  return details.resourceType === 'mainFrame' && profileRoute.isProfilePageUrl(url);
+}
+
 function installSessionHeaders(ses) {
   const hints = clientHintValues();
   ses.webRequest.onBeforeSendHeaders({ urls: ['https://*/*'] }, (details, callback) => {
@@ -136,8 +181,21 @@ function installSessionHeaders(ses) {
       setHeader(details.requestHeaders, 'Sec-CH-UA', hints.ua);
       setHeader(details.requestHeaders, 'Sec-CH-UA-Mobile', hints.mobile);
       setHeader(details.requestHeaders, 'Sec-CH-UA-Platform', hints.platform);
+      if (isFreshProfileRequest(details)) {
+        setHeader(details.requestHeaders, 'Cache-Control', 'no-cache');
+        setHeader(details.requestHeaders, 'Pragma', 'no-cache');
+      }
     }
     callback({ requestHeaders: details.requestHeaders });
+  });
+
+  ses.webRequest.onHeadersReceived({ urls: ['https://*/*'] }, (details, callback) => {
+    if (details.responseHeaders && isFreshProfileRequest(details)) {
+      deleteHeaderInsensitive(details.responseHeaders, 'expires');
+      setHeader(details.responseHeaders, 'Cache-Control', ['no-store, no-cache, must-revalidate']);
+      setHeader(details.responseHeaders, 'Pragma', ['no-cache']);
+    }
+    callback({ responseHeaders: details.responseHeaders });
   });
 }
 
@@ -177,6 +235,18 @@ function installNetworkDiagnostics(ses) {
 
   ses.webRequest.onCompleted(filter, (details) => {
     const code = Number(details.statusCode) || 0;
+    if (
+      details.method === 'POST' &&
+      code >= 200 &&
+      code < 300 &&
+      profileRoute.isProfileUpdateApiUrl(details.url)
+    ) {
+      logger.info('profile', 'profile update request completed', {
+        url: logger.sanitizeUrl(details.url),
+        status: code,
+      });
+      scheduleProfileRefreshAfterUpdate(ses);
+    }
     const isFrame = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
     const isDiag = isDiagnosticEndpoint(details.url);
     if (code >= 400 && (isFrame || isDiag)) {

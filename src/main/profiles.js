@@ -158,6 +158,7 @@ function remove(id) {
   save();
 
   try {
+    require('./profile-route').clearKnownProfilePath(removed.partition);
     session
       .fromPartition(removed.partition)
       .clearStorageData()

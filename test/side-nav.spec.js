@@ -228,6 +228,21 @@ test('кастомное левое меню навигации: поиск, р�
         winWidth: await site.evaluate(() => window.innerWidth),
       });
 
+    // Повторный скан после мутации не возвращает скрытую обёртку и распорку.
+    await site.evaluate(() => {
+      const pulse = document.createElement('div');
+      pulse.textContent = 'tick';
+      document.getElementById('feedCol')?.appendChild(pulse);
+      window.__octoNativeNavHide?.scan?.();
+    });
+    await site.waitForTimeout(200);
+    expect(
+      await site.evaluate(() => ({
+        wrapDisplay: getComputedStyle(document.getElementById('navOuterWrap')).display,
+        spacerDisplay: getComputedStyle(document.getElementById('emptySpacer')).display,
+      })),
+    ).toEqual({ wrapDisplay: 'none', spacerDisplay: 'none' });
+
     // Grid-раскладка с колонкой 240px слева + центрированный блок с margin: 0 auto.
     await site.evaluate(() => {
       document.body.innerHTML = `
@@ -262,6 +277,80 @@ test('кастомное левое меню навигации: поиск, р�
         mainWidth: await site.evaluate(() => window.innerWidth),
         winWidth: await site.evaluate(() => window.innerWidth),
         centeredDelta: 0,
+      });
+
+    // 8. Многоколоночная сетка видео в профиле и избранном не схлопывается в один столбец.
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div id="app">
+          <div id="gridShell" style="display:grid;grid-template-columns:240px 1fr;width:100vw;min-height:520px;">
+            <aside class="DivSideNavContainer"></aside>
+            <main id="main-content-others_homepage" style="grid-column:2;min-width:0;">
+              <div class="DivShareLayoutV2" style="max-width:860px;margin:0 auto;">
+                <div data-e2e="favorites-item-list" id="favGrid"
+                     style="display:grid;grid-template-columns:repeat(4, 180px);gap:16px;">
+                  <div class="DivItemContainerV2" data-e2e="favorites-item" style="height:220px;">1</div>
+                  <div class="DivItemContainerV2" data-e2e="favorites-item" style="height:220px;">2</div>
+                  <div class="DivItemContainerV2" data-e2e="favorites-item" style="height:220px;">3</div>
+                  <div class="DivItemContainerV2" data-e2e="favorites-item" style="height:220px;">4</div>
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      `;
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => {
+          const grid = document.getElementById('favGrid');
+          const items = Array.from(grid.children).map((el) => el.getBoundingClientRect());
+          return {
+            gridAttr: grid.getAttribute('data-octo-native-nav-grid'),
+            firstChildAttr: grid.firstElementChild.getAttribute('data-octo-native-nav-grid'),
+            colsInFirstRow: items.filter((r) => Math.abs(r.top - items[0].top) <= 2).length,
+            distinctLefts: new Set(items.map((r) => Math.round(r.left))).size,
+          };
+        }),
+      )
+      .toEqual({
+        gridAttr: null,
+        firstChildAttr: null,
+        colsInFirstRow: 4,
+        distinctLefts: 4,
+      });
+
+    // Сетка с обфусцированным контейнером без <main> (fallback через DivItemContainerV2).
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div id="app">
+          <div style="width:100vw;min-height:420px;">
+            <div id="obfuscatedGrid"
+                 style="display:grid;grid-template-columns:repeat(3, 200px);gap:16px;width:632px;margin:0 auto;">
+              <div class="DivItemContainerV2" data-e2e="user-post-item" style="height:240px;">1</div>
+              <div class="DivItemContainerV2" data-e2e="user-post-item" style="height:240px;">2</div>
+              <div class="DivItemContainerV2" data-e2e="user-post-item" style="height:240px;">3</div>
+            </div>
+          </div>
+        </div>
+      `;
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => {
+          const grid = document.getElementById('obfuscatedGrid');
+          const items = Array.from(grid.children).map((el) => el.getBoundingClientRect());
+          return {
+            gridAttr: grid.getAttribute('data-octo-native-nav-grid'),
+            colsInFirstRow: items.filter((r) => Math.abs(r.top - items[0].top) <= 2).length,
+          };
+        }),
+      )
+      .toEqual({
+        gridAttr: null,
+        colsInFirstRow: 3,
       });
   } finally {
     if (app) await app.close();

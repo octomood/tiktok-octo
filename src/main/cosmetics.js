@@ -629,8 +629,10 @@ const NATIVE_NAV_GRID_MARK = 'data-octo-native-nav-grid';
 // боковое меню приложения. DOM-элементы остаются в странице, чтобы SPA-переходы
 // и определение профиля продолжали работать. Помимо самого меню убираем его
 // обёртки, пустые левые распорки, мёртвые колонки grid и левые отступы ленты.
-const NATIVE_NAV_CHAT_GUARD_CSS =
-  '[data-octo-md3-chat-layout], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i], [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="IMProvider" i]';
+const CHAT_PANE_LAYOUT_CSS =
+  '[data-octo-md3-chat-layout="sidebar"], [data-octo-md3-chat-layout="list"], [data-octo-md3-chat-layout="main"], [data-octo-md3-chat-layout="frame"]';
+
+const NATIVE_NAV_CHAT_GUARD_CSS = `${CHAT_PANE_LAYOUT_CSS}, [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i]`;
 
 const NATIVE_NAV_HIDE_CSS = `
   :is(
@@ -640,19 +642,23 @@ const NATIVE_NAV_HIDE_CSS = `
     [class*="SideNavPlaceholder"]
   ):not(
     ${NATIVE_NAV_CHAT_GUARD_CSS},
+    [class*="DivChatMain" i],
+    [class*="DivChatBox" i],
+    [class*="IMProvider" i],
     [class*="ChatSideNavContainer" i],
     [class*="InboxSideNavContainer" i],
     [class*="MessageSideNavContainer" i],
     [class*="IMSideNavContainer" i],
-    [data-octo-md3-chat-layout] *,
-    [class*="DivChatMain" i] *,
-    [class*="DivChatBox" i] *,
+    [data-octo-md3-chat-layout="sidebar"] *,
+    [data-octo-md3-chat-layout="list"] *,
+    [data-octo-md3-chat-layout="main"] *,
+    [data-octo-md3-chat-layout="frame"] *,
     [class*="SessionList" i] *,
     [class*="ConversationList" i] *,
     [class*="ChatList" i] *,
     [class*="MessageList" i] *,
     [class*="InboxList" i] *,
-    :has(${NATIVE_NAV_CHAT_GUARD_CSS})
+    :has(${NATIVE_NAV_CHAT_GUARD_CSS}, [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="IMProvider" i])
   ),
   [data-octo-md3-surface="sidenav"],
   [${NATIVE_NAV_MARK}="1"] {
@@ -778,7 +784,10 @@ const NATIVE_NAV_HIDE_JS = `(() => {
   const POS = '${NATIVE_NAV_POS_MARK}';
   const GRID = '${NATIVE_NAV_GRID_MARK}';
   const CHAT_GUARD =
-    '[data-octo-md3-chat-layout], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i], [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="ChatArea" i], [class*="IMProvider" i]';
+    '[data-octo-md3-chat-layout="sidebar"], [data-octo-md3-chat-layout="list"], [data-octo-md3-chat-layout="main"], [data-octo-md3-chat-layout="frame"], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i], [class*="ChatSideNavContainer" i], [class*="InboxSideNavContainer" i], [class*="MessageSideNavContainer" i], [class*="IMSideNavContainer" i]';
+  const CHAT_CONTAINER_GUARD =
+    CHAT_GUARD +
+    ', [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="ChatArea" i], [class*="IMProvider" i]';
   const FEED_ONLY_ANCHORS =
     '[data-e2e="nav-foryou"], [data-e2e="nav-explore"], [data-e2e="nav-following"], [data-e2e="nav-friends"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"]';
   const isChatRoute = () =>
@@ -788,7 +797,13 @@ const NATIVE_NAV_HIDE_JS = `(() => {
   const CONTENT_GUARD =
     'main, [role="main"], [id^="main-content-"], header, [role="banner"], .live-room-container, [data-e2e="live-room-content"], video, iframe';
   const ROOT_SELECTOR =
-    'main:not([id^="octo-"]), [role="main"]:not([id^="octo-"]), [id^="main-content-"], [class*="DivMainContainer"], [class*="DivFeedContainer"], [class*="DivRecommendList"], [class*="OneColumn"], [class*="DivColumnContainer"], [data-e2e="recommend-list-item-container"], [data-e2e="feed-item"], [class*="DivItemContainerV2"], .live-room-container, [data-e2e="live-room-content"]';
+    'main:not([id^="octo-"]), [role="main"]:not([id^="octo-"]), [id^="main-content-"], [class*="DivMainContainer"], [class*="DivFeedContainer"], [class*="DivRecommendList"], [class*="OneColumn"], [class*="DivColumnContainer"], .live-room-container, [data-e2e="live-room-content"]';
+  const FALLBACK_ITEM_SELECTOR =
+    '[data-e2e="recommend-list-item-container"], [data-e2e="feed-item"], [class*="DivItemContainerV2"], [class*="DivBasicPlayerWrapper"]';
+  const CARD_GRID_GUARD =
+    '[data-e2e="user-post-item"], [data-e2e="user-post-item-list"], [data-e2e="favorites-item"], [data-e2e="favorites-item-list"], [data-e2e="explore-item"], [data-e2e="explore-item-list"], [data-e2e="search_top-item"], [data-e2e="search-card-desc"], [class*="DivItemContainer"], [class*="DivVideoFeed"], [class*="DivVideoCard"], [class*="DivExploreCard"], [class*="DivLiveCard"]';
+  const MAIN_SHELL_CANDIDATE =
+    'main, [role="main"], [id^="main-content-"], [class*="DivMainContainer"], [class*="DivBodyContainer"], [class*="DivLayoutContainer"], [class*="DivFeedContainer"], [class*="DivRecommendList"], [class*="OneColumn"], .live-room-container, [data-e2e="live-room-content"]';
 
   let scanning = false;
 
@@ -839,6 +854,13 @@ const NATIVE_NAV_HIDE_JS = `(() => {
     return true;
   };
 
+  const CARD_CHILD_SELECTOR =
+    ':scope > [data-e2e="user-post-item"], :scope > [data-e2e="favorites-item"], :scope > [data-e2e="explore-item"], :scope > [data-e2e="search_top-item"], :scope > [class*="DivItemContainer"]';
+  const isCardGridOrItem = (el, parent) =>
+    el.matches(CARD_GRID_GUARD) ||
+    Boolean(el.querySelector(CARD_CHILD_SELECTOR)) ||
+    Boolean(parent && (parent.matches(CARD_GRID_GUARD) || parent.querySelector(CARD_CHILD_SELECTOR)));
+
   const hasVisibleSideSibling = (el, parent, isRtl, side) => {
     if (!parent) return false;
     const er = el.getBoundingClientRect();
@@ -852,6 +874,53 @@ const NATIVE_NAV_HIDE_JS = `(() => {
       } else {
         const onEnd = isRtl ? sr.right <= er.left + 20 : sr.left >= er.right - 20;
         if (onEnd) return true;
+      }
+    }
+    return false;
+  };
+
+  const EXPLICIT_NAV_SELECTOR =
+    '[class*="DivSideNavContainer"], [class*="SideNavContainer"], [class*="DivSideNavPlaceholder"], [class*="SideNavPlaceholder"]';
+  const GUARD_SELF_SELECTOR =
+    '[role="dialog"], [aria-modal="true"], ' + CONTENT_GUARD + ', ' + CHAT_CONTAINER_GUARD;
+  const GUARD_ANCESTOR_SELECTOR =
+    '[role="dialog"], [aria-modal="true"], header, [role="banner"], ' + CHAT_GUARD;
+  const GUARD_INNER_SELECTOR =
+    GUARD_SELF_SELECTOR + ', iframe[src*="business"], iframe[src*="messages"]';
+
+  const isGuardedNav = (el) =>
+    !el ||
+    el.nodeType !== 1 ||
+    el.id?.startsWith('octo-') ||
+    el.matches(GUARD_SELF_SELECTOR) ||
+    Boolean(el.closest(GUARD_ANCESTOR_SELECTOR)) ||
+    Boolean(el.querySelector(GUARD_INNER_SELECTOR));
+
+  const countAnchorsIn = (container, selector) =>
+    Array.from(container.querySelectorAll(selector)).filter(
+      (el, _idx, all) =>
+        !all.some((other) => other !== el && other.contains(el)) &&
+        !el.closest('[role="dialog"], [aria-modal="true"], header, [role="banner"], ' + CHAT_GUARD),
+    ).length;
+
+  const hasNonNavContent = (wrapper, innerNavs) => {
+    const insideInnerNav = (node) => innerNavs.some((nav) => nav.contains(node));
+    const walker = document.createTreeWalker(wrapper, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      if (node.nodeValue && node.nodeValue.trim().length > 0) {
+        const parent = node.parentElement;
+        if (parent && !insideInnerNav(parent) && getComputedStyle(parent).display !== 'none') {
+          return true;
+        }
+      }
+      node = walker.nextNode();
+    }
+    for (const child of wrapper.querySelectorAll(
+      'video, iframe, canvas, img, svg, input, textarea, select, [contenteditable="true"], button, a[href]',
+    )) {
+      if (!insideInnerNav(child) && getComputedStyle(child).display !== 'none') {
+        return true;
       }
     }
     return false;
@@ -895,11 +964,11 @@ const NATIVE_NAV_HIDE_JS = `(() => {
             cur.id !== 'root'
           ) {
             if (
-              cur.matches(CONTENT_GUARD + ', ' + CHAT_GUARD) ||
+              cur.matches(CONTENT_GUARD + ', ' + CHAT_CONTAINER_GUARD) ||
               cur.querySelector(
                 CONTENT_GUARD +
                   ', iframe[src*="business"], iframe[src*="messages"], ' +
-                  CHAT_GUARD,
+                  CHAT_CONTAINER_GUARD,
               )
             ) {
               break;
@@ -922,25 +991,46 @@ const NATIVE_NAV_HIDE_JS = `(() => {
         }
       }
 
+      // Уже скрытое по MARK="1" меню и его обёртки имеют размер 0×0, поэтому на
+      // повторных сканах (чат трансляций, смена видео) сохраняем пометку без
+      // проверки видимых размеров, пока внутри остаются якоря меню и нет чата/контента.
+      const explicitHiddenNavs = Array.from(
+        document.querySelectorAll(EXPLICIT_NAV_SELECTOR + ', [' + MARK + '="1"]'),
+      ).filter((el) => !isGuardedNav(el));
+
+      for (const prev of document.querySelectorAll('[' + MARK + '="1"]')) {
+        if (activeMarked.has(prev) || isGuardedNav(prev)) continue;
+        const innerNavs = explicitHiddenNavs.filter(
+          (cand) =>
+            cand !== prev &&
+            prev.contains(cand) &&
+            (activeMarked.has(cand) ||
+              cand.matches(EXPLICIT_NAV_SELECTOR) ||
+              countAnchorsIn(cand, anchorSelector) >= minAnchors),
+        );
+        if (innerNavs.length > 0) {
+          if (!hasNonNavContent(prev, innerNavs)) activeMarked.add(prev);
+          continue;
+        }
+        if (
+          prev.matches(EXPLICIT_NAV_SELECTOR) ||
+          countAnchorsIn(prev, anchorSelector) >= minAnchors ||
+          (!chatRoute && isEmptySpacer(prev))
+        ) {
+          activeMarked.add(prev);
+        }
+      }
+
       // Скрываем обёртки уже спрятанного по CSS сайдбара (иначе пустой контейнер
       // шириной 240 px оставляет полосу фона слева от ленты).
       for (const nav of document.querySelectorAll(
-        '[class*="DivSideNavContainer"], [class*="SideNavContainer"], [class*="DivSideNavPlaceholder"], [class*="SideNavPlaceholder"], [data-octo-md3-surface="sidenav"], [' +
-          MARK +
-          '="1"]',
+        EXPLICIT_NAV_SELECTOR + ', [data-octo-md3-surface="sidenav"], [' + MARK + '="1"]',
       )) {
-        if (nav.matches(CHAT_GUARD) || nav.closest(CHAT_GUARD) || nav.querySelector(CHAT_GUARD)) {
-          continue;
-        }
+        if (isGuardedNav(nav)) continue;
         const isExplicitNav =
           activeMarked.has(nav) ||
-          nav.matches(
-            '[class*="DivSideNavContainer"], [class*="SideNavContainer"], [class*="DivSideNavPlaceholder"], [class*="SideNavPlaceholder"], [data-octo-md3-surface="sidenav"]',
-          );
+          nav.matches(EXPLICIT_NAV_SELECTOR + ', [data-octo-md3-surface="sidenav"]');
         if (!isExplicitNav && !isEmptySpacer(nav)) continue;
-        if (nav.getAttribute(MARK) === '1' && !nav.hasAttribute('data-octo-md3-surface')) {
-          activeMarked.add(nav);
-        }
         let cur = nav.parentElement;
         while (
           cur &&
@@ -972,8 +1062,11 @@ const NATIVE_NAV_HIDE_JS = `(() => {
       let contentRoots = Array.from(document.querySelectorAll(ROOT_SELECTOR)).filter((el) => {
         if (
           el.id?.startsWith('octo-') ||
-          el.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="tooltip"], ' + CHAT_GUARD) ||
-          el.matches(CHAT_GUARD)
+          el.closest(
+            '[role="dialog"], [aria-modal="true"], [role="menu"], [role="tooltip"], ' +
+              CHAT_CONTAINER_GUARD,
+          ) ||
+          el.matches(CHAT_CONTAINER_GUARD)
         ) {
           return false;
         }
@@ -981,8 +1074,17 @@ const NATIVE_NAV_HIDE_JS = `(() => {
         return r.width >= 200 && r.height >= 200;
       });
       if (!contentRoots.length) {
-        contentRoots = Array.from(document.querySelectorAll('[class*="DivBasicPlayerWrapper"]')).filter((el) => {
-          if (el.closest('[role="dialog"], [aria-modal="true"], ' + CHAT_GUARD)) return false;
+        contentRoots = Array.from(document.querySelectorAll(FALLBACK_ITEM_SELECTOR)).filter((el) => {
+          if (
+            el.id?.startsWith('octo-') ||
+            el.closest(
+              '[role="dialog"], [aria-modal="true"], [role="menu"], [role="tooltip"], ' +
+                CHAT_CONTAINER_GUARD,
+            ) ||
+            el.matches(CHAT_CONTAINER_GUARD)
+          ) {
+            return false;
+          }
           const r = el.getBoundingClientRect();
           return r.width >= 200 && r.height >= 200;
         });
@@ -1042,18 +1144,41 @@ const NATIVE_NAV_HIDE_JS = `(() => {
             }
           }
 
-          if (parent && pst && pst.display === 'grid' && startDist >= 40) {
+          const isCardLayout = isCardGridOrItem(el, parent);
+          const hasStartSib = hasVisibleSideSibling(el, parent, isRtl, 'start');
+          const hasEndSib = hasVisibleSideSibling(el, parent, isRtl, 'end');
+          const parentStartPad = pst ? parseFloat(isRtl ? pst.paddingRight : pst.paddingLeft) || 0 : 0;
+          const inParentStartDist = parentStartDist - parentStartPad;
+          const isMainShellEl =
+            el.matches(MAIN_SHELL_CANDIDATE) || Boolean(el.querySelector(MAIN_SHELL_CANDIDATE));
+
+          if (
+            parent &&
+            pst &&
+            pst.display === 'grid' &&
+            !isCardLayout &&
+            !hasStartSib &&
+            !hasEndSib &&
+            inParentStartDist >= 40
+          ) {
             const tracks = pst.gridTemplateColumns.trim().split(/\\s+/);
-            if (tracks.length >= 2) {
+            if (tracks.length === 2) {
               const firstTrack = parseFloat(isRtl ? tracks[tracks.length - 1] : tracks[0]) || 0;
-              if (firstTrack >= 40 && firstTrack <= 360) {
+              const secondTrack = parseFloat(isRtl ? tracks[0] : tracks[1]) || 0;
+              if (
+                firstTrack >= 40 &&
+                firstTrack <= 360 &&
+                (isMainShellEl || secondTrack >= Math.max(firstTrack + 40, 320))
+              ) {
                 const hasLeftContent = Array.from(parent.children).some((sib) => {
                   if (sib === el || sib.id?.startsWith('octo-') || sib.getAttribute(MARK) === '1') {
                     return false;
                   }
                   if (!isVisibleBox(sib) || isEmptySpacer(sib)) return false;
                   const sr = sib.getBoundingClientRect();
-                  return startEdge(sr) <= firstTrack - 8;
+                  const sibStartInParent =
+                    (isRtl ? pr.right - sr.right : sr.left - pr.left) - parentStartPad;
+                  return sibStartInParent <= firstTrack - 8;
                 });
                 if (!hasLeftContent) {
                   setAttr(parent, GRID, 'parent');
@@ -1073,18 +1198,14 @@ const NATIVE_NAV_HIDE_JS = `(() => {
           const rightPinned =
             parentStartDist >= 48 &&
             parentEndDist <= 48 &&
-            !hasVisibleSideSibling(el, parent, isRtl, 'start') &&
-            !hasVisibleSideSibling(el, parent, isRtl, 'end');
+            !hasStartSib &&
+            !hasEndSib;
 
-          if (wasFlushed || asymMargin || asymPad || rightPinned) {
+          if (!isCardLayout && (wasFlushed || asymMargin || asymPad || rightPinned)) {
             setAttr(el, FLUSH, '1');
             activeFlush.add(el);
             const isNarrow = pr && er.width < pr.width - 48;
-            if (
-              wasWide ||
-              rightPinned ||
-              (isNarrow && !hasVisibleSideSibling(el, parent, isRtl, 'end'))
-            ) {
+            if (!hasStartSib && !hasEndSib && (wasWide || rightPinned || isNarrow)) {
               const wideMode =
                 pst && pst.display.includes('flex') && !pst.flexDirection.startsWith('column')
                   ? 'flex'
@@ -1096,19 +1217,30 @@ const NATIVE_NAV_HIDE_JS = `(() => {
 
           const posStart = parseFloat(isRtl ? st.right : st.left);
           if (
-            wasPos ||
-            ((st.position === 'relative' || st.position === 'absolute') &&
-              Number.isFinite(posStart) &&
-              posStart >= 48 &&
-              startDist >= 48 &&
-              endDist <= 48)
+            !isCardLayout &&
+            (wasPos ||
+              ((st.position === 'relative' || st.position === 'absolute') &&
+                Number.isFinite(posStart) &&
+                posStart >= 48 &&
+                startDist >= 48 &&
+                endDist <= 48))
           ) {
             setAttr(el, POS, '1');
             activePos.add(el);
           }
 
-          if (el.getAttribute(GRID) === 'child') activeGrid.add(el);
-          if (parent && parent.getAttribute(GRID) === 'parent') activeGrid.add(parent);
+          if (
+            parent &&
+            el.getAttribute(GRID) === 'child' &&
+            parent.getAttribute(GRID) === 'parent' &&
+            !isCardLayout &&
+            !hasStartSib &&
+            !hasEndSib &&
+            isMainShellEl
+          ) {
+            activeGrid.add(el);
+            activeGrid.add(parent);
+          }
 
           el = parent;
         }
@@ -1166,7 +1298,7 @@ const NATIVE_NAV_HIDE_JS = `(() => {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['class', 'style'],
+        attributeFilter: ['class', 'style', 'data-octo-md3-chat-layout'],
       });
     }
     window.addEventListener('resize', schedule, { passive: true });

@@ -265,6 +265,9 @@ async function resetSiteData() {
       origins: ['https://www.tiktok.com', 'https://tiktok.com'],
     });
     await ses.clearHostResolverCache();
+    require('./profile-route').clearKnownProfilePath(
+      require('./profiles').activePartition() || PARTITION,
+    );
     // Сброс стёр cookie темы и языка — вернём их до перезагрузки страницы.
     await cosmetics.prepareTheme(ses);
     await applySiteLanguageCookie(ses);

@@ -1181,25 +1181,72 @@ test('MD3 дизайн для всего сайта: все элементы, SP
         heartBg: 'rgb(140, 132, 169)', // #8c84a9 — кнопка лайка в чате перекрашена в primary
       });
 
-    // Повторный скан после мутации не сбрасывает live-chat-pane обратно в rgb(15, 15, 15).
+    // Повторные сканы после мутаций в чате трансляции не сбрасывают live-chat-pane
+    // и не открывают заново скрытое нативное меню слева (#liveSideNav без DivSideNavContainer).
     await site.evaluate(() => {
       const msg = document.createElement('div');
       msg.textContent = 'ping';
       document.getElementById('liveChatBody')?.appendChild(msg);
+      window.__octoNativeNavHide?.scan?.();
+      window.__octoMd3?.rescan?.();
+    });
+    await site.waitForTimeout(300);
+    await site.evaluate(() => {
+      const msg2 = document.createElement('div');
+      msg2.textContent = 'pong';
+      document.getElementById('liveChatBody')?.appendChild(msg2);
+      window.__octoNativeNavHide?.scan?.();
+      window.__octoMd3?.rescan?.();
     });
     await expect
       .poll(async () => {
-        await site.waitForTimeout(120);
-        return site.evaluate(() => ({
-          paneSurface: document
-            .getElementById('liveChatBody')
-            ?.getAttribute('data-octo-md3-surface'),
-          paneBg: getComputedStyle(document.getElementById('liveChatBody')).backgroundColor,
-        }));
+        await site.waitForTimeout(250);
+        return site.evaluate(() => {
+          const nav = document.getElementById('liveSideNav');
+          return {
+            paneSurface: document
+              .getElementById('liveChatBody')
+              ?.getAttribute('data-octo-md3-surface'),
+            paneBg: getComputedStyle(document.getElementById('liveChatBody')).backgroundColor,
+            sideDisplay: getComputedStyle(nav).display,
+            sideNativeMark: nav?.getAttribute('data-octo-native-sidenav'),
+          };
+        });
       })
       .toEqual({
         paneSurface: 'live-chat-pane',
         paneBg: 'rgba(0, 0, 0, 0)',
+        sideDisplay: 'none',
+        sideNativeMark: '1',
+      });
+
+    // Если на скрытом #liveSideNav также стояла поверхность sidenav (от md3-site),
+    // повторный скан не снимает ни data-octo-md3-surface="sidenav", ни data-octo-native-sidenav="1".
+    await site.evaluate(() => {
+      const nav = document.getElementById('liveSideNav');
+      nav?.setAttribute('data-octo-md3-surface', 'sidenav');
+      const msg3 = document.createElement('div');
+      msg3.textContent = 'stay-hidden';
+      document.getElementById('liveChatBody')?.appendChild(msg3);
+      window.__octoNativeNavHide?.scan?.();
+      window.__octoMd3?.rescan?.();
+    });
+    await expect
+      .poll(async () => {
+        await site.waitForTimeout(250);
+        return site.evaluate(() => {
+          const nav = document.getElementById('liveSideNav');
+          return {
+            sideDisplay: getComputedStyle(nav).display,
+            sideSurface: nav?.getAttribute('data-octo-md3-surface'),
+            sideNativeMark: nav?.getAttribute('data-octo-native-sidenav'),
+          };
+        });
+      })
+      .toEqual({
+        sideDisplay: 'none',
+        sideSurface: 'sidenav',
+        sideNativeMark: '1',
       });
 
     // 9. Поверхность page не мигает между сканами, а плеер без DivBasicPlayerWrapper
@@ -2072,6 +2119,74 @@ test('MD3 на странице сообщений: подложки не миг
         phLayout: 'hidden',
         frameLayout: 'frame',
         frameWidth: await site.evaluate(() => window.innerWidth),
+        winWidth: await site.evaluate(() => window.innerWidth),
+      });
+
+    // 9.14. На /messages нативный рельс TikTok (DivSideNavContainer и обфусцированный
+    // рельс с пунктами ленты) остаётся скрытым, даже когда общий предок получает
+    // data-octo-md3-chat-layout="host" или находится внутри IMProvider / DivChatMain.
+    await site.evaluate(() => {
+      document.body.innerHTML = `
+        <div class="IMProvider" id="imHostShell" style="max-width:960px;margin:0 auto;height:440px;display:flex;">
+          <aside class="DivSideNavContainer" id="dupNativeRail" style="width:72px;height:100%;display:flex;flex-direction:column;">
+            <a data-e2e="tiktok-logo" href="/">Logo</a>
+            <a data-e2e="nav-foryou" href="/foryou">For You</a>
+            <a data-e2e="nav-explore" href="/explore">Explore</a>
+            <a data-e2e="nav-following" href="/following">Following</a>
+            <a data-e2e="nav-friends" href="/friends">Friends</a>
+            <a data-e2e="nav-messages" href="/messages">Messages</a>
+          </aside>
+          <div class="DivChatMain" id="dupChatWrap" style="flex:1;display:flex;height:100%;">
+            <aside id="obfFeedRailInsideChatMain" style="width:72px;height:100%;display:flex;flex-direction:column;">
+              <a data-e2e="nav-foryou" href="/foryou">For You</a>
+              <a data-e2e="nav-explore" href="/explore">Explore</a>
+              <a data-e2e="nav-following" href="/following">Following</a>
+              <a data-e2e="nav-friends" href="/friends">Friends</a>
+            </aside>
+            <div class="ConversationList" id="dupChatList" style="width:300px;height:100%;">
+              <div data-e2e="chat-list-item" style="height:56px;">Ame Chan</div>
+              <div data-e2e="chat-list-item" style="height:56px;">Dani</div>
+            </div>
+            <div class="DivChatBox" id="dupChatBox" style="flex:1;height:100%;">Чат</div>
+          </div>
+        </div>
+      `;
+    });
+
+    await expect
+      .poll(() =>
+        site.evaluate(() => {
+          const host = document.getElementById('imHostShell');
+          const nativeRail = document.getElementById('dupNativeRail');
+          const obfRail = document.getElementById('obfFeedRailInsideChatMain');
+          const list = document.getElementById('dupChatList');
+          const box = document.getElementById('dupChatBox');
+          return {
+            hostLayout: host.getAttribute('data-octo-md3-chat-layout'),
+            nativeDisplay: getComputedStyle(nativeRail).display,
+            obfDisplay: getComputedStyle(obfRail).display,
+            obfHiddenByAttr:
+              obfRail.getAttribute('data-octo-md3-surface') === 'sidenav' ||
+              obfRail.getAttribute('data-octo-native-sidenav') === '1',
+            listDisplay: getComputedStyle(list).display,
+            listLayout: list.getAttribute('data-octo-md3-chat-layout'),
+            listLeft: Math.round(list.getBoundingClientRect().left),
+            boxDisplay: getComputedStyle(box).display,
+            boxRight: Math.round(box.getBoundingClientRect().right),
+            winWidth: window.innerWidth,
+          };
+        }),
+      )
+      .toEqual({
+        hostLayout: 'host-flush',
+        nativeDisplay: 'none',
+        obfDisplay: 'none',
+        obfHiddenByAttr: true,
+        listDisplay: 'block',
+        listLayout: 'sidebar',
+        listLeft: 0,
+        boxDisplay: 'block',
+        boxRight: await site.evaluate(() => window.innerWidth),
         winWidth: await site.evaluate(() => window.innerWidth),
       });
 

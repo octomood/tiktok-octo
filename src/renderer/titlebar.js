@@ -2149,7 +2149,12 @@ function activeSideNavKey() {
     return 'upload';
   }
   if (pathname.startsWith('/@') || pathname.startsWith('/profile')) return 'profile';
-  if (pathname.startsWith('/search')) return null;
+  if (
+    pathname.startsWith('/search') ||
+    /^\/(?:login|signup|register|passport|auth|verify|setting)(?:\/|$)/i.test(pathname)
+  ) {
+    return null;
+  }
   return 'foryou';
 }
 

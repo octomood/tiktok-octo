@@ -3196,10 +3196,24 @@ function syncScript(dark = true, amoled = false) {
     const observedRails = new WeakSet();
     let railObserver = null;
 
-    const CHAT_GUARD_SELECTOR =
+    const CHAT_PANE_LAYOUT_SELECTOR =
       '[' +
       CHAT_LAYOUT +
-      '], [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i], [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="ChatArea" i], [class*="IMProvider" i]';
+      '="sidebar"], [' +
+      CHAT_LAYOUT +
+      '="list"], [' +
+      CHAT_LAYOUT +
+      '="main"], [' +
+      CHAT_LAYOUT +
+      '="frame"]';
+
+    const CHAT_GUARD_SELECTOR =
+      CHAT_PANE_LAYOUT_SELECTOR +
+      ', [data-e2e="chat-list-item"], [data-e2e="message-input-area"], [class*="SessionList" i], [class*="ConversationList" i], [class*="DivConversationList" i], [class*="ChatList" i], [class*="MessageList" i], [class*="InboxList" i], [class*="DivInboxList" i], [class*="ChatSideNavContainer" i], [class*="InboxSideNavContainer" i], [class*="MessageSideNavContainer" i], [class*="IMSideNavContainer" i]';
+
+    const CHAT_CONTAINER_GUARD_SELECTOR =
+      CHAT_GUARD_SELECTOR +
+      ', [class*="DivChatMain" i], [class*="DivChatBox" i], [class*="ChatArea" i], [class*="IMProvider" i]';
 
     const FEED_NAV_ANCHOR_SELECTOR =
       '[data-e2e="nav-foryou"], [data-e2e="nav-explore"], [data-e2e="nav-following"], [data-e2e="nav-friends"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/friends"]';
@@ -3208,9 +3222,9 @@ function syncScript(dark = true, amoled = false) {
       const result = new Set(
         Array.from(document.querySelectorAll('[class*="DivSideNavContainer"]')).filter(
           (el) =>
-            !el.matches(CHAT_GUARD_SELECTOR) &&
+            !el.matches(CHAT_CONTAINER_GUARD_SELECTOR) &&
             !el.closest(CHAT_GUARD_SELECTOR) &&
-            !el.querySelector(CHAT_GUARD_SELECTOR),
+            !el.querySelector(CHAT_CONTAINER_GUARD_SELECTOR),
         ),
       );
       const onChatPage = isMessagesTopPage() || isMessagesRoute();
@@ -3240,10 +3254,10 @@ function syncScript(dark = true, amoled = false) {
             cur.id !== 'root'
           ) {
             if (
-              cur.matches('main, [role="main"], .live-room-container, ' + CHAT_GUARD_SELECTOR) ||
+              cur.matches('main, [role="main"], .live-room-container, ' + CHAT_CONTAINER_GUARD_SELECTOR) ||
               cur.querySelector(
                 'main, [role="main"], [data-e2e="live-room-content"], video, iframe[src*="business"], iframe[src*="messages"], ' +
-                  CHAT_GUARD_SELECTOR,
+                  CHAT_CONTAINER_GUARD_SELECTOR,
               )
             ) {
               break;
@@ -3260,6 +3274,53 @@ function syncScript(dark = true, amoled = false) {
             result.add(picked);
             break;
           }
+        }
+      }
+
+      // Не снимаем пометку sidenav с уже скрытого по CSS меню (display: none даёт 0×0).
+      for (const prev of document.querySelectorAll(
+        '[' + SURFACE + '="sidenav"], [data-octo-native-sidenav="1"]',
+      )) {
+        if (result.has(prev)) continue;
+        if (
+          prev.id?.startsWith('octo-') ||
+          prev.matches(
+            'main, [role="main"], .live-room-container, [' +
+              SURFACE +
+              '="drawer"], [role="dialog"], header, [role="banner"], ' +
+              CHAT_CONTAINER_GUARD_SELECTOR,
+          ) ||
+          prev.closest(
+            '[' +
+              SURFACE +
+              '="drawer"], [role="dialog"], header, [role="banner"], ' +
+              CHAT_GUARD_SELECTOR,
+          ) ||
+          prev.querySelector(
+            'main, [role="main"], [data-e2e="live-room-content"], video, iframe[src*="business"], iframe[src*="messages"], ' +
+              CHAT_CONTAINER_GUARD_SELECTOR,
+          )
+        ) {
+          continue;
+        }
+        const pr = prev.getBoundingClientRect();
+        const prevHidden =
+          prev.getAttribute('data-octo-native-sidenav') === '1' ||
+          getComputedStyle(prev).display === 'none' ||
+          (pr.width === 0 && pr.height === 0);
+        if (!prevHidden) continue;
+        const hiddenAnchors = Array.from(prev.querySelectorAll(navSelector)).filter(
+          (el) =>
+            !el.id?.startsWith('octo-') &&
+            !el.closest(
+              '[' +
+                SURFACE +
+                '="drawer"], [role="dialog"], header, [role="banner"], ' +
+                CHAT_GUARD_SELECTOR,
+            ),
+        );
+        if (hiddenAnchors.length >= 3) {
+          result.add(prev);
         }
       }
 
@@ -3316,8 +3377,12 @@ function syncScript(dark = true, amoled = false) {
           observedRails.add(sidebar);
           if (!railObserver) {
             railObserver = new ResizeObserver((entries) => {
-              for (const entry of entries) syncRailState(entry.target);
-              scheduleScan();
+              let changedVisible = false;
+              for (const entry of entries) {
+                const sRect = syncRailState(entry.target);
+                if (sRect.width > 0) changedVisible = true;
+              }
+              if (changedVisible) scheduleScan();
             });
           }
           railObserver.observe(sidebar);
@@ -3823,7 +3888,11 @@ function syncScript(dark = true, amoled = false) {
       const hasVisibleSideNav = Array.from(
         document.querySelectorAll('[class*="DivSideNavContainer"]'),
       ).some((nav) => {
-        if (nav.closest(CHAT_GUARD_SELECTOR) || nav.querySelector(CHAT_GUARD_SELECTOR)) {
+        if (
+          nav.matches(CHAT_CONTAINER_GUARD_SELECTOR) ||
+          nav.closest(CHAT_GUARD_SELECTOR) ||
+          nav.querySelector(CHAT_CONTAINER_GUARD_SELECTOR)
+        ) {
           return false;
         }
         const st = getComputedStyle(nav);

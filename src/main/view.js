@@ -6,6 +6,7 @@ const {
   PARTITION,
   REGION_PRELOAD,
   isTikTokUrl,
+  isTikTokAuthUrl,
   isAuthUrl,
   isInternalUrl,
   parseUnreadCount,
@@ -47,6 +48,7 @@ const resilience = require('./resilience');
 const windowsMedia = require('./windows-media');
 const profiles = require('./profiles');
 const history = require('./history');
+const profileRoute = require('./profile-route');
 const logger = require('./logger');
 
 async function logAuthCookieSummary(ses, reason) {
@@ -265,13 +267,54 @@ function attachOAuthChrome(childWin) {
   });
 }
 
+async function syncOwnProfile(wc, ses, attempt = 0) {
+  if (!wc || wc.isDestroyed()) return;
+  const currentUrl = wc.getURL();
+  if (!isTikTokUrl(currentUrl) || isTikTokAuthUrl(currentUrl)) return;
+
+  const partition = profiles.activePartition() || PARTITION;
+  const loggedIn = await profileRoute.hasAuthCookies(ses);
+  if (!loggedIn) {
+    profileRoute.clearKnownProfilePath(partition);
+    if (profileRoute.consumePendingRedirect(wc)) {
+      wc.loadURL('https://www.tiktok.com/login').catch(() => {});
+    }
+    return;
+  }
+
+  const found = await profileRoute.probeProfileFromPage(wc);
+  if (found) profileRoute.setKnownProfilePath(partition, found);
+
+  if (!profileRoute.hasPendingRedirect(wc)) return;
+
+  const targetPath = found || profileRoute.getKnownProfilePath(partition);
+  if (targetPath) {
+    profileRoute.setPendingRedirect(wc, false);
+    if (!profileRoute.isOwnProfileUrl(wc.getURL(), targetPath)) {
+      logger.info('sidenav', 'resolved pending profile redirect');
+      wc.loadURL(`https://www.tiktok.com${targetPath}`, {
+        extraHeaders: profileRoute.NO_CACHE_HEADERS,
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  if (attempt < 1) {
+    setTimeout(() => {
+      syncOwnProfile(wc, ses, attempt + 1).catch(() => {});
+    }, 700);
+  } else {
+    profileRoute.setPendingRedirect(wc, false);
+  }
+}
+
 function startUrl() {
   if (resilience.isSafeMode()) return HOME_URL;
   const saved = readState();
   // В тестах и при явном OCTO_HOME_URL не восстанавливаем прошлую страницу.
   if (process.env.OCTO_HOME_URL) return HOME_URL;
   if (saved.restoreSession === false) return HOME_URL;
-  return isTikTokUrl(saved.lastUrl) ? saved.lastUrl : HOME_URL;
+  return isTikTokUrl(saved.lastUrl) && !isTikTokAuthUrl(saved.lastUrl) ? saved.lastUrl : HOME_URL;
 }
 
 function createView(urlOverride) {
@@ -603,6 +646,7 @@ function createView(urlOverride) {
     if (chat.isChatPanelUrl(loadedUrl)) {
       chat.scheduleDomDiagnostic(wc, 'view');
     }
+    syncOwnProfile(wc, ses).catch(() => {});
     // did-finish-load приходит и после сетевой ошибки, когда документ пустой.
     // В этом случае оставляем свой экран и не сбрасываем счётчик повторов.
     if (loadFailed) {
@@ -724,6 +768,7 @@ function createView(urlOverride) {
   wc.on('did-navigate-in-page', () => {
     cosmetics.scheduleScripts();
     plugins.onPageNavigate({ url: wc.getURL(), title: wc.getTitle() });
+    syncOwnProfile(wc, ses).catch(() => {});
   });
   wc.on('did-stop-loading', () => {
     setViewLoading(false);
