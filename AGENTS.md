@@ -383,4 +383,3 @@ npx prettier --check <изменённые файлы>
 
 Делаешь бейджи у ников → сначала прочитай
 [docs/badges.md](docs/badges.md).
-
