@@ -38,6 +38,7 @@ test('мок octo: команды, настройки, хранилище и х�
 
   await octo.ui.panelRow({ id: 'row', label: 'Строка', run: () => {} });
   expect(state.panelRows.has('row')).toBe(true);
+  await expect(octo.ui.panelRow({ id: 'bad', label: 'Без run' })).rejects.toThrow();
 
   await octo.shortcuts.add({ id: 'key', accelerator: 'Ctrl+Shift+9', run: () => {} });
   expect(state.shortcuts.has('key')).toBe(true);
@@ -51,6 +52,27 @@ test('мок octo: команды, настройки, хранилище и х�
   expect(await octo.page.run('return 42;')).toBeNull();
 
   await expect(octo.net.fetch('https://example.com')).rejects.toThrow();
+
+  const customNet = createOctoMock({
+    theme: { amoled: true },
+    fetch: (url, opts) => ({ ok: true, url, method: opts?.method || 'GET' }),
+    navigate: (url) => `nav:${url}`,
+    openExternal: (url) => `ext:${url}`,
+  });
+  expect(await customNet.octo.net.fetch('https://api.example.com/v1', { method: 'POST' })).toEqual({
+    ok: true,
+    url: 'https://api.example.com/v1',
+    method: 'POST',
+  });
+  expect(await customNet.octo.navigate('https://www.tiktok.com/@octo')).toBe(
+    'nav:https://www.tiktok.com/@octo',
+  );
+  expect(await customNet.octo.openExternal('https://example.com')).toBe('ext:https://example.com');
+  expect((await customNet.octo.theme.get()).amoled).toBe(true);
+  await customNet.emit('theme', { palette: 'sunset', amoled: false });
+  expect(await customNet.octo.theme.get()).toMatchObject({ palette: 'sunset', amoled: false });
+  await customNet.emit('settings', { greeting: 'Новое' });
+  expect(customNet.octo.settings.get().greeting).toBe('Новое');
 
   await octo.notify('Привет');
   expect(state.notifications).toEqual(['Привет']);
@@ -80,6 +102,7 @@ test('мок octo: команды, настройки, хранилище и х�
 
   const theme = await octo.theme.get();
   expect(theme.palette).toBe('octo-lavender');
+  expect(theme.amoled).toBe(false);
 
   await octo.page.setCSS('badge', 'body { opacity: 1; }');
   expect(state.namedCss.get('badge')).toBe('body { opacity: 1; }');

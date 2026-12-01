@@ -371,3 +371,73 @@ test('разбиение TLS без SNI сохраняет целостност�
   expect(pieces.length).toBeGreaterThan(1);
   expect(Buffer.concat(pieces)).toEqual(raw);
 });
+
+test('isPrivateHost блокирует альтернативные IPv4/IPv6-нотации и пропускает внешние хосты', () => {
+  const { isPrivateHost } = require('../src/main/dpi-bypass');
+
+  for (const blocked of [
+    '127.0.0.1',
+    '127.1',
+    '0x7f000001',
+    '2130706433',
+    '0177.0.0.1',
+    'localhost.',
+    '::1',
+    '0:0:0:0:0:0:0:1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '169.254.169.254',
+    '10.0.0.1',
+  ]) {
+    expect(isPrivateHost(blocked), blocked).toBe(true);
+  }
+
+  for (const allowed of ['1.1.1.1', '8.8.8.8', 'www.tiktok.com']) {
+    expect(isPrivateHost(allowed), allowed).toBe(false);
+  }
+});
+
+test('обход DPI переживает обрыв клиентского сокета до завершения CONNECT', async () => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'octo-dpi-abort-'));
+  const echo = await startEcho();
+  let app;
+  let aborted;
+  let client;
+
+  try {
+    app = await electron.launch({
+      args: [path.join(__dirname, '..'), '--no-sandbox'],
+      env: {
+        ...process.env,
+        OCTO_E2E: '1',
+        OCTO_USER_DATA: userData,
+        OCTO_HOME_URL: 'about:blank',
+      },
+    });
+
+    await app.firstWindow();
+    const page = await waitForFileWindow(app);
+    await page.evaluate(() => window.octo.cmd('dpiToggle'));
+    await expect.poll(() => readState(userData).dpiBypass).toBe(true);
+
+    const resolved = await app.evaluate(({ session }) =>
+      session.fromPartition('persist:octo-tiktok').resolveProxy('https://www.tiktok.com/'),
+    );
+    const proxyPort = Number(/PROXY 127\.0\.0\.1:(\d+)/.exec(resolved)[1]);
+
+    aborted = await connect(proxyPort);
+    aborted.write('CONNECT 127.0.0.1:');
+    aborted.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    client = await connect(proxyPort);
+    client.write(`CONNECT 127.0.0.1:${echo.port} HTTP/1.1\r\nHost: 127.0.0.1:${echo.port}\r\n\r\n`);
+    expect(await readUntil(client, '\r\n\r\n')).toContain('200');
+  } finally {
+    aborted?.destroy();
+    client?.destroy();
+    echo.server.close();
+    await app?.close();
+    fs.rmSync(userData, { recursive: true, force: true });
+  }
+});

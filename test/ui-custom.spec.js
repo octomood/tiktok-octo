@@ -274,6 +274,19 @@ test('свои кнопки в верхней полосе, все страни�
     }
     expect(dlWin, 'окно загрузок не открылось').toBeTruthy();
     await expect(dlWin.locator('.manager-title')).toHaveText('Мои загрузки');
+
+    // Повторный applyAll в дочернем окне не пересоздаёт SVG-иконку пресета и не зацикливает DOM.
+    const sameSvg = await dlWin.evaluate(() => {
+      const cfg = {
+        'win:downloads:openFolder': { iconType: 'preset', iconValue: 'download' },
+      };
+      window.octoUiCore.applyAll(cfg);
+      const firstSvg = document.querySelector('#btnOpenFolder .octo-custom-icon--svg svg');
+      window.octoUiCore.applyAll(cfg);
+      const secondSvg = document.querySelector('#btnOpenFolder .octo-custom-icon--svg svg');
+      return Boolean(firstSvg && firstSvg === secondSvg);
+    });
+    expect(sameSvg).toBe(true);
     await dlWin.close();
 
     // 5. Перезапуск сохраняет свои кнопки и кастомизацию разных страниц, а удаление убирает кнопки.

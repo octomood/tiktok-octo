@@ -176,14 +176,18 @@ body.update {
 }
 
 .update-btn:first-child {
-  border-radius: 24px 6px 6px 24px;
+  border-start-start-radius: 24px;
+  border-end-start-radius: 24px;
 }
 
 .update-btn:last-child {
-  border-radius: 6px 24px 24px 6px;
+  border-start-end-radius: 24px;
+  border-end-end-radius: 24px;
 }
 
-.update-btn:only-child {
+.update-btn:only-child,
+.update-actions.is-single .update-btn,
+.update-actions.is-single .update-btn:hover {
   border-radius: 24px;
 }
 
@@ -193,11 +197,13 @@ body.update {
 }
 
 .update-btn:first-child:hover {
-  border-radius: 24px 12px 12px 24px;
+  border-start-start-radius: 24px;
+  border-end-start-radius: 24px;
 }
 
 .update-btn:last-child:hover {
-  border-radius: 12px 24px 24px 12px;
+  border-start-end-radius: 24px;
+  border-end-end-radius: 24px;
 }
 
 .update-btn:active {

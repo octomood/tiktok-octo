@@ -1,6 +1,6 @@
 'use strict';
 
-const { BrowserWindow } = require('electron');
+const { BrowserWindow, nativeTheme } = require('electron');
 const path = require('node:path');
 const { TITLEBAR_H } = require('./shared');
 const { ctx, layout, pushState, setCloseToTray, clampUiScale } = require('./app-context');
@@ -35,14 +35,13 @@ function createWindow() {
   const uiScale = clampUiScale(saved.uiScale);
   const initialCustom = uiCustom.normalizeUiCustom(saved.uiCustom);
   const initialTopbarButtons = uiCustom.normalizeTopbarButtons(saved.topbarButtons);
+  const initialDark =
+    saved.themeMode === 'system' ? Boolean(nativeTheme.shouldUseDarkColors) : true;
   const initialBg =
-    saved.themeAmoled && saved.themeMode !== 'light'
+    saved.themeAmoled && initialDark
       ? '#000000'
-      : getPaletteTokens(
-          normalizePaletteId(saved.themePalette),
-          saved.themeMode !== 'light',
-          saved.themeCustom,
-        )?.surface || '#191624';
+      : getPaletteTokens(normalizePaletteId(saved.themePalette), initialDark, saved.themeCustom)
+          ?.surface || '#191624';
   const initialTitle = initialCustom.brand?.label || 'TikTok Octo';
 
   const win = new BrowserWindow({
@@ -170,7 +169,7 @@ function createWindow() {
 
   win.on('close', (event) => {
     const state = readState();
-    if (state.closeToTray === true && !ctx.quitting) {
+    if (state.closeToTray === true && !ctx.quitting && ctx.tray && !ctx.tray.isDestroyed()) {
       logger.info('window', 'close intercepted -> hide to tray');
       event.preventDefault();
       win.hide();

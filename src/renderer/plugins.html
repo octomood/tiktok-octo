@@ -9,6 +9,7 @@
     <title>Плагины — TikTok Octo</title>
     <link rel="icon" href="assets/octo-logo-mark.png" />
     <link rel="stylesheet" href="fonts.css" />
+    <link rel="stylesheet" href="md3-select.css" />
     <link rel="stylesheet" href="plugins.css" />
   </head>
   <body>
@@ -202,7 +203,7 @@
                 <h3>Безопасность</h3>
                 <label class="setting-row">
                   <span>
-                    <strong>Разрешать неподписанные плагины</strong>
+                    <strong id="labelAllowUnsigned">Разрешать неподписанные плагины</strong>
                     <small
                       >Подписанные плагины помечаются как проверенные. Неподписанные ставятся только
                       после подтверждения.</small
@@ -214,11 +215,12 @@
                     role="switch"
                     tabindex="0"
                     aria-checked="false"
+                    aria-labelledby="labelAllowUnsigned"
                   ></span>
                 </label>
                 <label class="setting-row">
                   <span>
-                    <strong>Только подписанные плагины</strong>
+                    <strong id="labelRequireSignatures">Только подписанные плагины</strong>
                     <small
                       >Строгий режим: установка и обновление плагинов без действительной подписи
                       запрещены.</small
@@ -230,6 +232,7 @@
                     role="switch"
                     tabindex="0"
                     aria-checked="false"
+                    aria-labelledby="labelRequireSignatures"
                   ></span>
                 </label>
                 <p class="hint">

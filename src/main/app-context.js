@@ -19,8 +19,8 @@ const {
   CHAT_HANDLE_W,
 } = require('./shared');
 const { COSMETIC_RULES } = require('./cosmetic-catalog');
-const { REGION_PRESETS } = require('./region-catalog');
-const { APP_LANGUAGES, SITE_LANGUAGES } = require('./language-catalog');
+const { listRegions } = require('./region-catalog');
+const { APP_LANGUAGES, SITE_LANGUAGES, findAppLanguage } = require('./language-catalog');
 
 const ctx = {
   /** @type {import('electron').BrowserWindow | null} */
@@ -103,8 +103,12 @@ const ctx = {
   pendingTopbarIcon: null,
   /** Открыта ли панель функций. */
   panelOpen: false,
+  /** Есть ли непустой текст в активной строке поиска настроек (Esc сперва очищает её). */
+  panelSearchActive: false,
   /** Активна пипетка выбора элемента в редакторе компонентов. */
   uiPickerActive: false,
+  /** Открыто ли выпадающее меню кастомного select в интерфейсе. */
+  selectMenuOpen: false,
   /** Открыт ли оверлей менеджера плагинов. */
   pluginsOpen: false,
   /** Открыт ли модальный диалог плагина (confirm/prompt/pick). */
@@ -131,8 +135,10 @@ const ctx = {
   creatorNotes: [],
   /** Цикл отрезка A–B текущего видео. */
   abLoop: { a: null, b: null, enabled: false },
-  /** Режим темы: 'system' | 'dark' | 'light'. */
+  /** Режим темы оболочки: 'system' | 'dark'. */
   themeMode: 'dark',
+  /** Тёмная ли сейчас оболочка (учитывает системную тему). */
+  themeDark: true,
   /** Чисто чёрный AMOLED-фон поверх тёмной темы. */
   themeAmoled: false,
   /** Менять ли палитру оформления на случайную при каждом запуске. */
@@ -508,6 +514,8 @@ function setPanelOpen(open) {
   if (next) {
     ctx.popover = null;
     ctx.pluginsOpen = false;
+  } else {
+    ctx.panelSearchActive = false;
   }
   layoutSoon();
 
@@ -694,6 +702,7 @@ function setPaletteOpen(open) {
   const next = Boolean(open);
   if (next === ctx.paletteOpen) return;
   ctx.paletteOpen = next;
+  if (next && ctx.popover) ctx.popover = null;
   logger.info('ui', 'palette toggle', { open: next });
 
   syncViewVisibility();
@@ -799,6 +808,18 @@ function setUiScale(value) {
   return ctx.uiScale;
 }
 
+function restoreChromeHeight() {
+  const scale = ctx.uiScale || 1;
+  ctx.chromeHeight = Math.min(
+    MAX_CHROME_H,
+    Math.max(
+      Math.round(TITLEBAR_H * scale),
+      Math.round((ctx.chromeHeightCss || TITLEBAR_H) * scale),
+    ),
+  );
+  return ctx.chromeHeight;
+}
+
 function setChromeHeight(px) {
   // В амбиентном режиме, PiP, «только полосе» и полноэкранном сайте высоту
   // задаёт режим. Запоздавший замер полосы из renderer'а иначе вернул бы
@@ -861,7 +882,6 @@ function stepHistory(delta) {
   }
 }
 
-const STATIC_REGIONS = REGION_PRESETS.map((preset) => ({ id: preset.id, label: preset.label }));
 const STATIC_LANGUAGES = APP_LANGUAGES.map((language) => ({
   id: language.id,
   label: language.label,
@@ -947,6 +967,7 @@ function currentState() {
     })),
     abLoop: { ...ctx.abLoop },
     themeMode: ctx.themeMode,
+    themeDark: ctx.themeDark !== false,
     themeAmoled: Boolean(ctx.themeAmoled),
     themeRandomOnStart: Boolean(ctx.themeRandomOnStart),
     themePalette: ctx.themePalette,
@@ -1016,7 +1037,7 @@ function currentState() {
     },
     region: { ...ctx.region },
     regionCheck: { ...ctx.regionCheck },
-    regions: STATIC_REGIONS,
+    regions: listRegions(findAppLanguage(ctx.language).locale),
     language: ctx.language,
     siteLanguage: ctx.siteLanguage,
     languages: STATIC_LANGUAGES,
@@ -1070,6 +1091,7 @@ module.exports = {
   layout,
   layoutSoon,
   setChromeHeight,
+  restoreChromeHeight,
   setPanelOpen,
   setPluginsOpen,
   setPluginDialogOpen,

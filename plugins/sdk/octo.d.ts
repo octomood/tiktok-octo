@@ -39,7 +39,7 @@ export interface OctoPanelRowSpec {
   label: string;
   description?: string;
   badge?: string;
-  run?: () => void | Promise<void>;
+  run: () => void | Promise<void>;
 }
 
 export interface OctoContextMenuContext {
@@ -73,6 +73,7 @@ export interface OctoPageInfo {
 export interface OctoThemeInfo {
   mode: 'system' | 'dark' | 'light';
   dark: boolean;
+  amoled: boolean;
   palette: string;
   tokens: Record<string, string>;
 }

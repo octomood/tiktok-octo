@@ -62,6 +62,10 @@ test('плагин «Градиентная обводка»: CSS и настр�
     fs.readFileSync(path.join(__dirname, '..', 'plugins', 'gradient-frame', 'plugin.json'), 'utf8'),
   );
   expect(validateManifest(manifest).ok).toBe(true);
+  for (const key of ['color_one', 'color_two', 'color_three']) {
+    const setting = manifest.settings.find((item) => item.key === key);
+    expect(setting?.type).toBe('color');
+  }
 
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'octo-gradient-frame-'));
   const devDir = path.join(userData, 'dev-plugins');
@@ -174,6 +178,19 @@ test('плагин «Градиентная обводка»: CSS и настр�
       .poll(() =>
         site.evaluate(
           () => getComputedStyle(document.documentElement, '::after').content !== 'none',
+        ),
+      )
+      .toBe(true);
+
+    // Выключение самого плагина снимает именованный CSS через removeCSS.
+    const disabled = await page.evaluate(() =>
+      window.octoPlugins.action('toggle', { id: 'app.octo.gradient-frame', enabled: false }),
+    );
+    expect(disabled?.ok).toBe(true);
+    await expect
+      .poll(() =>
+        site.evaluate(
+          () => getComputedStyle(document.documentElement, '::after').content === 'none',
         ),
       )
       .toBe(true);

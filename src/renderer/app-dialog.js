@@ -95,9 +95,10 @@
     labelWrap.append(el('h3', 'app-dialog-section-title', rich.filesTitle || 'Код плагина'));
     labelWrap.append(el('span', 'app-dialog-code-count', String(rich.files.length)));
 
-    const toggleBtn = el('button', 'app-dialog-code-toggle', tr('Показать код'));
+    const toggleBtn = el('button', 'app-dialog-code-toggle', 'Показать код');
     toggleBtn.type = 'button';
     toggleBtn.id = 'appDialogCodeToggle';
+    toggleBtn.setAttribute('aria-controls', 'appDialogCodeBody');
     toggleBtn.setAttribute('aria-expanded', 'false');
     head.append(labelWrap, toggleBtn);
 
@@ -109,7 +110,8 @@
     tabs.setAttribute('role', 'tablist');
     const meta = el('div', 'app-dialog-code-meta');
     const metaInfo = el('span', '', '');
-    const copyBtn = el('button', 'app-dialog-code-copy', tr('Копировать'));
+    metaInfo.dataset.i18nSkip = '1';
+    const copyBtn = el('button', 'app-dialog-code-copy', 'Копировать');
     copyBtn.type = 'button';
     meta.append(metaInfo, copyBtn);
 
@@ -128,9 +130,10 @@
         const active = idx === activeFile;
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;
       });
       const truncNote = file.truncated ? ` · ${tr('Файл обрезан для предпросмотра')}` : '';
-      metaInfo.textContent = `${file.path} · ${formatBytes(file.size)}${truncNote}`;
+      metaInfo.textContent = `${file.path} · ${tr(formatBytes(file.size))}${truncNote}`;
       code.textContent = file.content || '';
       pre.scrollTop = 0;
       pre.scrollLeft = 0;
@@ -143,9 +146,9 @@
       clip
         .writeText(file.content || '')
         .then(() => {
-          copyBtn.textContent = tr('ОК');
+          copyBtn.textContent = 'ОК';
           setTimeout(() => {
-            copyBtn.textContent = tr('Копировать');
+            copyBtn.textContent = 'Копировать';
           }, 1200);
         })
         .catch(() => {});
@@ -154,10 +157,26 @@
     rich.files.forEach((file, index) => {
       const tab = el('button', 'app-dialog-code-tab', file.path);
       tab.type = 'button';
+      tab.dataset.i18nSkip = '1';
       tab.setAttribute('role', 'tab');
       tab.addEventListener('click', () => selectFile(index));
       tabButtons.push(tab);
       tabs.append(tab);
+    });
+
+    tabs.addEventListener('keydown', (event) => {
+      if (!tabButtons.length) return;
+      const isRtl = document.documentElement.dir === 'rtl';
+      let next = activeFile;
+      if (event.key === 'ArrowRight') next += isRtl ? -1 : 1;
+      else if (event.key === 'ArrowLeft') next += isRtl ? 1 : -1;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabButtons.length - 1;
+      else return;
+      event.preventDefault();
+      const idx = (next + tabButtons.length) % tabButtons.length;
+      selectFile(idx);
+      tabButtons[idx]?.focus();
     });
 
     selectFile(0);
@@ -168,7 +187,7 @@
       body.hidden = !open;
       card.classList.toggle('is-code-open', open);
       toggleBtn.setAttribute('aria-expanded', String(open));
-      toggleBtn.textContent = tr(open ? 'Скрыть код' : 'Показать код');
+      toggleBtn.textContent = open ? 'Скрыть код' : 'Показать код';
     });
 
     wrap.append(head, body);
@@ -196,16 +215,24 @@
 
       const copy = el('div', 'app-dialog-summary-copy');
       const head = el('div', 'app-dialog-summary-head');
-      head.append(el('span', 'app-dialog-summary-name', rich.summary.title || ''));
+      const summaryName = el('span', 'app-dialog-summary-name', rich.summary.title || '');
+      summaryName.dataset.i18nSkip = '1';
+      head.append(summaryName);
       if (rich.summary.version) {
-        head.append(el('span', 'app-dialog-summary-ver', `v${rich.summary.version}`));
+        const ver = el('span', 'app-dialog-summary-ver', `v${rich.summary.version}`);
+        ver.dataset.i18nSkip = '1';
+        head.append(ver);
       }
       if (rich.summary.subtitle) {
-        head.append(el('span', 'app-dialog-summary-author', rich.summary.subtitle));
+        const sub = el('span', 'app-dialog-summary-author', rich.summary.subtitle);
+        sub.dataset.i18nSkip = '1';
+        head.append(sub);
       }
       copy.append(head);
       if (rich.summary.description) {
-        copy.append(el('p', 'app-dialog-summary-desc', rich.summary.description));
+        const desc = el('p', 'app-dialog-summary-desc', rich.summary.description);
+        desc.dataset.i18nSkip = '1';
+        copy.append(desc);
       }
       box.append(iconWrap, copy);
       bodyEl.append(box);
@@ -259,7 +286,9 @@
       section.append(el('h3', 'app-dialog-section-title', rich.hostsTitle || 'Сетевые хосты'));
       const chips = el('div', 'app-dialog-chips');
       for (const host of rich.hosts) {
-        chips.append(el('span', 'app-dialog-chip', host));
+        const chip = el('span', 'app-dialog-chip', host);
+        chip.dataset.i18nSkip = '1';
+        chips.append(chip);
       }
       section.append(chips);
       bodyEl.append(section);
@@ -290,24 +319,27 @@
     renderCodeSection(rich);
   }
 
+  function hideOverlayDialog() {
+    if (document.body.classList.contains('dialog-standalone')) return;
+    root.hidden = true;
+    card.classList.remove('is-code-open');
+    bodyEl.replaceChildren();
+    actionsEl.replaceChildren();
+    if (lastFocused && typeof lastFocused.focus === 'function') {
+      try {
+        lastFocused.focus();
+      } catch {
+        /* элемент уже скрыт */
+      }
+    }
+    lastFocused = null;
+  }
+
   function finish(responseIndex) {
     if (!current) return;
     const token = current.token;
     current = null;
-    if (!document.body.classList.contains('dialog-standalone')) {
-      root.hidden = true;
-      card.classList.remove('is-code-open');
-      bodyEl.replaceChildren();
-      actionsEl.replaceChildren();
-      if (lastFocused && typeof lastFocused.focus === 'function') {
-        try {
-          lastFocused.focus();
-        } catch {
-          /* элемент уже скрыт */
-        }
-      }
-      lastFocused = null;
-    }
+    hideOverlayDialog();
     api.replyAppDialog({ token, response: responseIndex });
   }
 
@@ -319,7 +351,7 @@
   }
 
   function openDialog(payload) {
-    if (!document.body.classList.contains('dialog-standalone')) {
+    if (!current && !document.body.classList.contains('dialog-standalone')) {
       lastFocused = document.activeElement;
     }
     current = payload;
@@ -386,11 +418,7 @@
     if (!payload || typeof payload !== 'object') return;
     if (payload.action === 'close') {
       current = null;
-      if (!document.body.classList.contains('dialog-standalone')) {
-        root.hidden = true;
-        bodyEl.replaceChildren();
-        actionsEl.replaceChildren();
-      }
+      hideOverlayDialog();
       return;
     }
     if (payload.action === 'open') {
@@ -414,10 +442,15 @@
         ...card.querySelectorAll(
           'button:not([hidden]):not(:disabled), [tabindex]:not([tabindex="-1"])',
         ),
-      ];
+      ].filter((node) => !node.closest('[hidden]') && node.offsetParent !== null);
       if (!focusables.length) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
+      if (!card.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();

@@ -49,6 +49,8 @@ const windowsMedia = require('./windows-media');
 const profiles = require('./profiles');
 const history = require('./history');
 const profileRoute = require('./profile-route');
+const { registerOAuthPopup } = require('./hardening');
+const deepLinks = require('./deep-links');
 const logger = require('./logger');
 
 async function logAuthCookieSummary(ses, reason) {
@@ -98,6 +100,7 @@ function attachOAuthChrome(childWin) {
   }
   const cwc = childWin.webContents;
   if (!cwc || cwc.isDestroyed()) return;
+  const ses = cwc.session;
 
   cwc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
@@ -263,19 +266,20 @@ function attachOAuthChrome(childWin) {
   });
   childWin.on('closed', () => {
     logger.info('oauth', 'popup closed');
-    logAuthCookieSummary(cwc.session, 'after-oauth-close');
+    logAuthCookieSummary(ses, 'after-oauth-close');
   });
 }
 
-async function syncOwnProfile(wc, ses, attempt = 0) {
-  if (!wc || wc.isDestroyed()) return;
+async function syncOwnProfile(wc, ses, partition, isCurrent, attempt = 0) {
+  if (!wc || wc.isDestroyed() || (isCurrent && !isCurrent())) return;
   const currentUrl = wc.getURL();
   if (!isTikTokUrl(currentUrl) || isTikTokAuthUrl(currentUrl)) return;
 
-  const partition = profiles.activePartition() || PARTITION;
+  const targetPartition = partition || PARTITION;
   const loggedIn = await profileRoute.hasAuthCookies(ses);
+  if (!wc || wc.isDestroyed() || (isCurrent && !isCurrent())) return;
   if (!loggedIn) {
-    profileRoute.clearKnownProfilePath(partition);
+    profileRoute.clearKnownProfilePath(targetPartition);
     if (profileRoute.consumePendingRedirect(wc)) {
       wc.loadURL('https://www.tiktok.com/login').catch(() => {});
     }
@@ -283,11 +287,12 @@ async function syncOwnProfile(wc, ses, attempt = 0) {
   }
 
   const found = await profileRoute.probeProfileFromPage(wc);
-  if (found) profileRoute.setKnownProfilePath(partition, found);
+  if (found) profileRoute.setKnownProfilePath(targetPartition, found);
+  if (!wc || wc.isDestroyed() || (isCurrent && !isCurrent())) return;
 
   if (!profileRoute.hasPendingRedirect(wc)) return;
 
-  const targetPath = found || profileRoute.getKnownProfilePath(partition);
+  const targetPath = found || profileRoute.getKnownProfilePath(targetPartition);
   if (targetPath) {
     profileRoute.setPendingRedirect(wc, false);
     if (!profileRoute.isOwnProfileUrl(wc.getURL(), targetPath)) {
@@ -301,7 +306,7 @@ async function syncOwnProfile(wc, ses, attempt = 0) {
 
   if (attempt < 1) {
     setTimeout(() => {
-      syncOwnProfile(wc, ses, attempt + 1).catch(() => {});
+      syncOwnProfile(wc, ses, targetPartition, isCurrent, attempt + 1).catch(() => {});
     }, 700);
   } else {
     profileRoute.setPendingRedirect(wc, false);
@@ -320,7 +325,8 @@ function startUrl() {
 function createView(urlOverride) {
   if (!ctx.win) return;
 
-  const ses = prepareSession(profiles.activePartition());
+  const partition = profiles.activePartition();
+  const ses = prepareSession(partition);
   const view = new WebContentsView({
     webPreferences: {
       session: ses,
@@ -338,11 +344,12 @@ function createView(urlOverride) {
     },
   });
 
+  const isCurrent = () => ctx.view === view;
   ctx.view = view;
   ctx.win.contentView.addChildView(view);
   logger.info('view', 'createView', {
     profile: profiles.activeProfile()?.id,
-    partition: profiles.activePartition(),
+    partition,
     proxy: logger.describeProxy(ctx.region.proxy),
     dpi: Boolean(ctx.dpi?.active),
     urlOverride: urlOverride ? logger.sanitizeUrl(urlOverride) : '',
@@ -352,6 +359,7 @@ function createView(urlOverride) {
   // Окно пересоздали, пока открыт мастер: новый view тоже должен молчать.
   if (ctx.welcome.open) applyWelcomeAudio(true, wc);
   const setOffline = (next) => {
+    if (!isCurrent()) return;
     const value = Boolean(next);
     if (ctx.offline === value) return;
     ctx.offline = value;
@@ -359,6 +367,7 @@ function createView(urlOverride) {
     pushState();
   };
   const setViewLoading = (next) => {
+    if (!isCurrent()) return;
     const value = Boolean(next);
     if (ctx.viewLoading === value) return;
     ctx.viewLoading = value;
@@ -438,6 +447,7 @@ function createView(urlOverride) {
   });
   wc.on('did-create-window', (childWin, details) => {
     logger.info('oauth', 'did-create-window', { url: logger.sanitizeUrl(details?.url) });
+    registerOAuthPopup(childWin?.webContents);
     attachOAuthChrome(childWin);
   });
 
@@ -522,10 +532,12 @@ function createView(urlOverride) {
   });
 
   wc.on('media-started-playing', () => {
+    if (!isCurrent()) return;
     ctx.playing = true;
     windowsMedia.setPlaying(true);
     mpris.setPlaying(true);
     mpris.scheduleMetadata(400);
+    player.apply();
     // Новое видео может быть другим по пропорциям — адаптивный PiP подстроится.
     pip.scheduleFit(600);
     pushState();
@@ -533,6 +545,7 @@ function createView(urlOverride) {
   });
 
   wc.on('media-paused', () => {
+    if (!isCurrent()) return;
     ctx.playing = false;
     windowsMedia.setPlaying(false);
     mpris.setPlaying(false);
@@ -541,6 +554,7 @@ function createView(urlOverride) {
   });
 
   wc.on('page-title-updated', (_event, title) => {
+    if (!isCurrent()) return;
     setUnread(parseUnreadCount(title));
     mpris.setTitle(title);
     history.updateTitle(wc.getURL(), title);
@@ -554,6 +568,7 @@ function createView(urlOverride) {
   let crashTimer = null;
 
   wc.on('did-start-navigation', (details) => {
+    if (!isCurrent()) return;
     if (details && details.isMainFrame && !details.isSameDocument) {
       logger.info('view', 'did-start-navigation', { url: logger.sanitizeUrl(details.url) });
       setViewLoading(true);
@@ -567,6 +582,7 @@ function createView(urlOverride) {
   });
 
   wc.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
+    if (!isCurrent()) return;
     if (!isMainFrame) {
       if (code !== -3) {
         logger.warn('view', 'subframe did-fail-load', {
@@ -603,7 +619,7 @@ function createView(urlOverride) {
 
     clearTimeout(retryTimer);
     retryTimer = setTimeout(() => {
-      if (!wc.isDestroyed()) {
+      if (isCurrent() && !wc.isDestroyed()) {
         logger.info('view', 'retrying reload after failure');
         wc.reload();
       }
@@ -617,7 +633,7 @@ function createView(urlOverride) {
     });
     console.error('[octo] renderer gone:', details.reason);
     // Штатное завершение рендерера (закрытие окна) перезагружать не нужно.
-    if (details.reason === 'clean-exit' || process.env.OCTO_E2E) return;
+    if (details.reason === 'clean-exit' || process.env.OCTO_E2E || !isCurrent()) return;
 
     crashCount += 1;
     if (crashCount > 3) {
@@ -628,11 +644,12 @@ function createView(urlOverride) {
     toast('Страница упала, перезагружаю…');
     clearTimeout(crashTimer);
     crashTimer = setTimeout(() => {
-      if (!wc.isDestroyed()) wc.reload();
+      if (isCurrent() && !wc.isDestroyed()) wc.reload();
     }, 800 * crashCount);
   });
 
   wc.on('did-finish-load', () => {
+    if (!isCurrent()) return;
     const loadedUrl = wc.getURL();
     logger.info('view', 'did-finish-load', {
       url: logger.sanitizeUrl(loadedUrl),
@@ -646,7 +663,7 @@ function createView(urlOverride) {
     if (chat.isChatPanelUrl(loadedUrl)) {
       chat.scheduleDomDiagnostic(wc, 'view');
     }
-    syncOwnProfile(wc, ses).catch(() => {});
+    syncOwnProfile(wc, ses, partition, isCurrent).catch(() => {});
     // did-finish-load приходит и после сетевой ошибки, когда документ пустой.
     // В этом случае оставляем свой экран и не сбрасываем счётчик повторов.
     if (loadFailed) {
@@ -655,6 +672,7 @@ function createView(urlOverride) {
         true,
       )
         .then((empty) => {
+          if (!isCurrent()) return;
           setViewLoading(false);
           if (empty) {
             logger.warn('view', 'did-finish-load body empty after failure');
@@ -670,6 +688,7 @@ function createView(urlOverride) {
           pushState();
         })
         .catch(() => {
+          if (!isCurrent()) return;
           setViewLoading(false);
           setOffline(true);
         });
@@ -681,6 +700,7 @@ function createView(urlOverride) {
     setOffline(false);
     autoTheme.sync(wc).catch(() => {});
     cosmetics.injectFrameStyles().catch(() => {});
+    player.apply();
     pushState();
   });
 
@@ -708,6 +728,11 @@ function createView(urlOverride) {
     logger.info('view', 'webContents responsive again');
     clearTimeout(hangTimer);
     hangTimer = null;
+  });
+  wc.once('destroyed', () => {
+    clearTimeout(retryTimer);
+    clearTimeout(crashTimer);
+    clearTimeout(hangTimer);
   });
 
   wc.on('console-message', (event) => {
@@ -762,15 +787,18 @@ function createView(urlOverride) {
       // insertCSS не проникает во вложенные фреймы, а Business Suite и часть
       // экранов TikTok живут именно там.
       cosmetics.injectFrameStyles().catch(() => {});
+      player.apply();
     }
   });
   wc.on('devtools-closed', () => autoTheme.sync(wc).catch(() => {}));
   wc.on('did-navigate-in-page', () => {
     cosmetics.scheduleScripts();
+    player.apply();
     plugins.onPageNavigate({ url: wc.getURL(), title: wc.getTitle() });
     syncOwnProfile(wc, ses).catch(() => {});
   });
   wc.on('did-stop-loading', () => {
+    if (!isCurrent()) return;
     setViewLoading(false);
     cosmetics.schedule(600);
   });
@@ -780,6 +808,7 @@ function createView(urlOverride) {
 
   // --- Полноэкранное видео --------------------------------------------------
   wc.on('enter-html-full-screen', () => {
+    if (!isCurrent()) return;
     fullscreenNav.onEnterFullscreen();
     ctx.htmlFullscreen = true;
     // Панель сбоку не должна мешать видео на весь экран.
@@ -788,6 +817,7 @@ function createView(urlOverride) {
     pushState();
   });
   wc.on('leave-html-full-screen', () => {
+    if (!isCurrent()) return;
     if (fullscreenNav.onLeaveFullscreen()) return;
     ctx.htmlFullscreen = false;
     layout();
@@ -812,16 +842,24 @@ function createView(urlOverride) {
     .then(() => cosmetics.prepareTheme(ses))
     .catch(() => {})
     .then(() => region.applySiteLanguageCookie(ses).catch(() => {}))
+    .then(() => region.applyRegionCookies(ses).catch(() => {}))
     .finally(() => {
-      const target = urlOverride || startUrl();
+      const target = deepLinks.takePending() || urlOverride || startUrl();
       logger.info('view', 'initial loadURL', { url: logger.sanitizeUrl(target) });
-      if (!wc.isDestroyed()) wc.loadURL(target);
+      if (!wc.isDestroyed() && isCurrent()) wc.loadURL(target);
+      deepLinks.setReady();
     });
 }
 
 function recreateView() {
   if (!ctx.win || ctx.win.isDestroyed()) return;
   logger.info('view', 'recreateView', { profile: profiles.activeProfile()?.id });
+  if (ctx.pipActive) pip.exit({ silent: true });
+  fullscreenNav.cancelSwitch();
+  ctx.htmlFullscreen = false;
+  ctx.offline = false;
+  find.close({ focusView: false });
+  player.clearAbLoop({ silent: true });
   chat.resetView();
   const old = ctx.view;
   ctx.view = null;
@@ -829,6 +867,7 @@ function recreateView() {
   setUnread(0);
   if (old) {
     try {
+      autoTheme.detach(old.webContents).catch(() => {});
       ctx.win.contentView.removeChildView(old);
       if (!old.webContents.isDestroyed()) old.webContents.close();
     } catch {
@@ -836,6 +875,7 @@ function recreateView() {
     }
   }
   createView(HOME_URL);
+  syncViewVisibility();
   pushState();
 }
 

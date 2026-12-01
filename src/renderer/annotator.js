@@ -32,6 +32,23 @@ function points(shape) {
   return { x, y, width: Math.abs(shape.x2 - shape.x1), height: Math.abs(shape.y2 - shape.y1) };
 }
 
+function isValidShape(shape) {
+  if (!shape) return false;
+  if (shape.tool === 'arrow') {
+    return Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) >= 4;
+  }
+  const block = points(shape);
+  return block.width >= 2 && block.height >= 2;
+}
+
+function syncActionButtons() {
+  const empty = shapes.length === 0;
+  const undoBtn = document.getElementById('btnUndo');
+  const clearBtn = document.getElementById('btnClear');
+  if (undoBtn) undoBtn.disabled = empty;
+  if (clearBtn) clearBtn.disabled = empty;
+}
+
 function drawShape(target, shape, source) {
   const block = points(shape);
   const scale = canvas.width / 900;
@@ -39,6 +56,9 @@ function drawShape(target, shape, source) {
   if (shape.tool === 'blur') {
     if (block.width < 2 || block.height < 2) return;
     target.save();
+    target.beginPath();
+    target.rect(block.x, block.y, block.width, block.height);
+    target.clip();
     target.filter = `blur(${Math.max(6, Math.round(14 * scale))}px)`;
     target.drawImage(
       source,
@@ -51,7 +71,9 @@ function drawShape(target, shape, source) {
       block.width,
       block.height,
     );
-    target.filter = 'none';
+    target.restore();
+
+    target.save();
     target.strokeStyle = 'rgba(255, 255, 255, 0.4)';
     target.lineWidth = Math.max(1, Math.round(1.5 * scale));
     target.strokeRect(block.x, block.y, block.width, block.height);
@@ -103,6 +125,7 @@ function drawShape(target, shape, source) {
 }
 
 function redraw() {
+  syncActionButtons();
   if (!base) return;
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.drawImage(baseCanvas, 0, 0);
@@ -119,7 +142,7 @@ function pointOf(event) {
 }
 
 canvas.addEventListener('pointerdown', (event) => {
-  if (!base) return;
+  if (!base || event.button !== 0) return;
   canvas.setPointerCapture?.(event.pointerId);
   const point = pointOf(event);
   drawing = { tool, x1: point.x, y1: point.y, x2: point.x, y2: point.y };
@@ -136,7 +159,7 @@ canvas.addEventListener('pointermove', (event) => {
 
 const finish = () => {
   if (!drawing) return;
-  shapes.push(drawing);
+  if (isValidShape(drawing)) shapes.push(drawing);
   drawing = null;
   redraw();
 };
@@ -179,7 +202,7 @@ window.addEventListener('keydown', (event) => {
   // ctrl+z: на нелатинской раскладке key приходит кириллицей, берём code.
   let undoKey = event.key.toLowerCase();
   if (!/^[\x20-\x7e]$/.test(event.key) && event.code === 'KeyZ') undoKey = 'z';
-  if ((event.ctrlKey || event.metaKey) && undoKey === 'z') {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && undoKey === 'z') {
     event.preventDefault();
     shapes.pop();
     redraw();
@@ -205,3 +228,4 @@ api.onImage((image) => {
 });
 
 setTool('arrow');
+syncActionButtons();

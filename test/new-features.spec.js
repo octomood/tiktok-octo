@@ -82,17 +82,16 @@ test('профили аккаунтов, заметки к авторам, пл�
     await expect(page.locator('#rowStickySpeed')).toHaveAttribute('aria-checked', 'false');
     await expect.poll(() => readState(userData).player?.stickySpeed).toBe(false);
 
-    // 4. Тема: системная / светлая / тёмная (синхронизируется и на оболочке приложения).
+    // 4. Тема оболочки: системная и тёмная; отдельного светлого режима нет.
     await page.click('#catCosmeticsHead');
     await page.selectOption('#themeModeSelect', 'system');
     await expect.poll(() => readState(userData).themeMode).toBe('system');
-    await page.selectOption('#themeModeSelect', 'light');
-    await expect.poll(() => readState(userData).themeMode).toBe('light');
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await page.selectOption('#themeModeSelect', 'dark');
+    await expect.poll(() => readState(userData).themeMode).toBe('dark');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
-    // 4.5. AMOLED-режим: чисто чёрный фон в тёмной теме и сохранение настройки при светлой.
+    // 4.5. AMOLED-режим: чисто чёрный фон в тёмной теме. Светлая тема TikTok
+    // не переключает оболочку и не сбрасывает AMOLED.
     const amoledRow = page.locator('#rowThemeAmoled');
     await expect(amoledRow).toHaveAttribute('aria-checked', 'false');
     await amoledRow.click();
@@ -107,9 +106,12 @@ test('профили аккаунтов, заметки к авторам, пл�
       )
       .toBe('#000000');
 
-    await page.selectOption('#themeModeSelect', 'light');
-    await expect(page.locator('html')).toHaveAttribute('data-amoled', 'false');
-    await page.selectOption('#themeModeSelect', 'dark');
+    await page.evaluate(() => window.octo.cmd('cosmetic', 'dark-theme'));
+    await expect.poll(() => readState(userData).cosmetics?.['dark-theme']).toBe(false);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('html')).toHaveAttribute('data-amoled', 'true');
+    await page.evaluate(() => window.octo.cmd('cosmetic', 'dark-theme'));
+    await expect.poll(() => readState(userData).cosmetics?.['dark-theme']).toBe(true);
     await expect(page.locator('html')).toHaveAttribute('data-amoled', 'true');
     await amoledRow.click();
     await expect(amoledRow).toHaveAttribute('aria-checked', 'false');

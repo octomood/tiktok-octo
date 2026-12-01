@@ -13,6 +13,16 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function buildMock() {
   'use strict';
 
+  function byteLengthUtf8(text) {
+    if (typeof TextEncoder === 'function') {
+      return new TextEncoder().encode(text).length;
+    }
+    if (typeof Buffer === 'function') {
+      return Buffer.byteLength(text, 'utf8');
+    }
+    return String(text).length;
+  }
+
   function createOctoMock(options) {
     const config = options && typeof options === 'object' ? options : {};
     const settings = { ...(config.settings || {}) };
@@ -33,6 +43,7 @@
     const theme = {
       mode: config.theme?.mode || 'dark',
       dark: config.theme?.dark !== false,
+      amoled: Boolean(config.theme?.amoled),
       palette: config.theme?.palette || 'octo-lavender',
       tokens: config.theme?.tokens || {},
     };
@@ -117,7 +128,7 @@
         },
         keys: async () => [...storage.keys()],
         usage: async () => ({
-          bytes: Buffer.byteLength(JSON.stringify(Object.fromEntries(storage)), 'utf8'),
+          bytes: byteLengthUtf8(JSON.stringify(Object.fromEntries(storage))),
           limit: 256 * 1024,
         }),
       },
@@ -138,8 +149,13 @@
 
       ui: {
         panelRow: async (spec) => {
-          if (!spec || typeof spec.id !== 'string' || typeof spec.label !== 'string') {
-            throw new Error('Строке нужны id и label');
+          if (
+            !spec ||
+            typeof spec.id !== 'string' ||
+            typeof spec.label !== 'string' ||
+            typeof spec.run !== 'function'
+          ) {
+            throw new Error('Строке нужны id, label и run');
           }
           panelRows.set(spec.id, spec);
           return true;
@@ -345,16 +361,18 @@
       },
 
       net: {
-        fetch: async () => {
-          if (typeof config.fetch === 'function') return config.fetch();
+        fetch: async (url, fetchOptions) => {
+          if (typeof config.fetch === 'function') return config.fetch(url, fetchOptions);
           throw new Error('Сеть отключена в моке');
         },
       },
 
-      navigate: async () => {
+      navigate: async (url) => {
+        if (typeof config.navigate === 'function') return config.navigate(url);
         throw new Error('navigate отключён в моке');
       },
-      openExternal: async () => {
+      openExternal: async (url) => {
+        if (typeof config.openExternal === 'function') return config.openExternal(url);
         throw new Error('openExternal отключён в моке');
       },
       notify: async (text) => {
@@ -391,6 +409,12 @@
       handlers,
       /** Вызвать все зарегистрированные обработчики — как это делает хост. */
       async emit(name, payload) {
+        if (name === 'settings' && payload && typeof payload === 'object') {
+          Object.assign(settings, payload);
+        }
+        if (name === 'theme' && payload && typeof payload === 'object') {
+          Object.assign(theme, payload);
+        }
         const list = handlers[name] || [];
         for (const callback of list) await callback(payload);
       },

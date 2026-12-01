@@ -86,7 +86,13 @@ function translateWith(source, compiledDict) {
 
 function protectBrand(source, value) {
   if (!source.includes('TikTok Octo')) return value;
-  return value.replace(/TikTok\s+[^\s.,:;!?)«»]+/u, 'TikTok Octo');
+  return value
+    .replace(/TikTok-octo(?![a-z])/giu, 'TikTok-Octo')
+    .replace(/TikTok\s+octo(?![a-z])/giu, 'TikTok Octo')
+    .replace(
+      /TikTok\s+(?:(?:de|d'|of|del)\s+)?(?:oct\.?|okt\.?|october|oktober|outubro|octubre|octobre|ottobre)(?![a-z])/giu,
+      'TikTok Octo',
+    );
 }
 
 /** Перевести строку интерфейса. Для русского возвращает исходник. */

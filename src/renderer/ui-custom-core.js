@@ -860,6 +860,35 @@
     return '';
   }
 
+  function sourceTextOf(node) {
+    if (!node) return '';
+    return window.octoI18n?.source?.(node) || node.textContent || '';
+  }
+
+  function sourceAttrOf(node, attr) {
+    if (!node) return '';
+    return window.octoI18n?.attrSource?.(node, attr) || node.getAttribute?.(attr) || '';
+  }
+
+  function translateLabel(raw) {
+    if (!raw || typeof raw !== 'string') return raw;
+    const direct = tr(raw);
+    if (direct !== raw) return direct;
+    const quoted = raw.match(
+      /^(Переключатель|Кнопка|Ползунок|Поле|Список|Заголовок|Клавиша|Текст)\s+«([\s\S]+)»$/,
+    );
+    if (quoted) {
+      return `${tr(quoted[1])} «${tr(quoted[2])}»`;
+    }
+    const colon = raw.match(
+      /^(Переключатель|Кнопка|Ползунок|Поле|Список|Заголовок|Клавиша|Текст):\s+([\s\S]+)$/,
+    );
+    if (colon) {
+      return `${tr(colon[1])}: ${tr(colon[2])}`;
+    }
+    return direct;
+  }
+
   function deriveNodeLabel(compId, node) {
     if (LEGACY_LABELS[compId]) return LEGACY_LABELS[compId];
     if (node.dataset?.customBtnLabel) return node.dataset.customBtnLabel;
@@ -893,7 +922,7 @@
     const labelEl = node.querySelector(
       ':scope > .panel-row-label, :scope > .panel-field-label, :scope > .panel-cat-title, :scope > .app-sidenav-label, :scope > .settings-label, :scope > .quick-panel-title, :scope > span:not(.switch):not(.octo-custom-icon)',
     );
-    const labelText = shortText(labelEl?.textContent);
+    const labelText = shortText(sourceTextOf(labelEl));
     if (labelText) {
       const prefix = elementRolePrefix(node);
       return prefix && !labelText.toLowerCase().startsWith(prefix.toLowerCase())
@@ -903,7 +932,7 @@
 
     if (node.id) {
       const explicitLabel = document.querySelector(`label[for="${node.id}"]`);
-      const forText = shortText(explicitLabel?.textContent);
+      const forText = shortText(sourceTextOf(explicitLabel));
       if (forText) {
         const prefix = elementRolePrefix(node);
         return prefix ? `${prefix}: ${forText}` : forText;
@@ -911,9 +940,9 @@
     }
 
     const attrText = shortText(
-      node.getAttribute('aria-label') ||
-        node.getAttribute('title') ||
-        node.getAttribute('placeholder'),
+      sourceAttrOf(node, 'aria-label') ||
+        sourceAttrOf(node, 'title') ||
+        sourceAttrOf(node, 'placeholder'),
     );
     if (attrText) {
       const prefix = elementRolePrefix(node);
@@ -922,7 +951,7 @@
         : attrText;
     }
 
-    const text = shortText(node.textContent);
+    const text = shortText(sourceTextOf(node));
     if (text) {
       const prefix = elementRolePrefix(node);
       return prefix ? `${prefix} «${text}»` : text;
@@ -1387,27 +1416,27 @@
   function captureOriginals(id, target) {
     if (originals.has(target)) return originals.get(target);
     const info = {
-      title: target.getAttribute('title') || '',
-      ariaLabel: target.getAttribute('aria-label') || '',
+      title: sourceAttrOf(target, 'title'),
+      ariaLabel: sourceAttrOf(target, 'aria-label'),
       labelText: '',
       placeholder: '',
     };
     if (id === 'btnPanel') {
-      info.labelText = target.querySelector('.settings-label')?.textContent || 'Настройки';
+      info.labelText = sourceTextOf(target.querySelector('.settings-label')) || 'Настройки';
     } else if (id === 'panel') {
-      info.labelText = $('panelHeadTitle')?.textContent || 'Настройки';
+      info.labelText = sourceTextOf($('panelHeadTitle')) || 'Настройки';
     } else if (id === 'pluginsPanel') {
-      info.labelText = $('pluginsHeadTitle')?.textContent || 'Плагины';
+      info.labelText = sourceTextOf($('pluginsHeadTitle')) || 'Плагины';
     } else if (id === 'palette') {
-      info.placeholder = $('paletteInput')?.getAttribute('placeholder') || '';
+      info.placeholder = sourceAttrOf($('paletteInput'), 'placeholder');
     } else if (id === 'findbar') {
-      info.placeholder = $('findInput')?.getAttribute('placeholder') || '';
+      info.placeholder = sourceAttrOf($('findInput'), 'placeholder');
     } else if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
-      info.placeholder = target.getAttribute('placeholder') || '';
+      info.placeholder = sourceAttrOf(target, 'placeholder');
     } else {
       const inner = findInnerLabelNode(target);
-      if (inner) info.labelText = inner.textContent || '';
-      else if (isLeafTextElement(target)) info.labelText = target.textContent || '';
+      if (inner) info.labelText = sourceTextOf(inner);
+      else if (isLeafTextElement(target)) info.labelText = sourceTextOf(target);
     }
     originals.set(target, info);
     return info;
@@ -1496,7 +1525,15 @@
     }
 
     if (mode === 'preset') {
-      const svg = buildSvgIcon(cfg.iconValue);
+      const presetKey = String(cfg.iconValue || '');
+      if (
+        customNode &&
+        customNode.classList.contains('octo-custom-icon--svg') &&
+        customNode.dataset.octoPreset === presetKey
+      ) {
+        return;
+      }
+      const svg = buildSvgIcon(presetKey);
       if (!svg) {
         clearCustomIcon(id, target);
         return;
@@ -1508,11 +1545,13 @@
         customNode.setAttribute('aria-hidden', 'true');
         host.prepend(customNode);
       }
+      customNode.dataset.octoPreset = presetKey;
       customNode.replaceChildren(svg);
       return;
     }
 
     if (mode === 'emoji') {
+      const emoji = cfg.iconValue || '';
       if (!customNode || !customNode.classList.contains('octo-custom-icon--emoji')) {
         customNode?.remove();
         customNode = document.createElement('span');
@@ -1521,7 +1560,7 @@
         customNode.setAttribute('data-i18n-skip', '');
         host.prepend(customNode);
       }
-      customNode.textContent = cfg.iconValue || '';
+      if (customNode.textContent !== emoji) customNode.textContent = emoji;
       return;
     }
 
@@ -1615,10 +1654,10 @@
       const input = $('paletteInput');
       if (input) {
         if (label) {
-          input.setAttribute('data-octo-custom-tooltip', '1');
+          input.setAttribute('data-octo-custom-placeholder', '1');
           input.setAttribute('placeholder', label);
-        } else if (input.hasAttribute('data-octo-custom-tooltip')) {
-          input.removeAttribute('data-octo-custom-tooltip');
+        } else if (input.hasAttribute('data-octo-custom-placeholder')) {
+          input.removeAttribute('data-octo-custom-placeholder');
           input.setAttribute('placeholder', orig.placeholder || 'Введите команду или имя…');
           window.octoI18n?.refresh?.();
         }
@@ -1630,10 +1669,10 @@
       const input = $('findInput');
       if (input) {
         if (label) {
-          input.setAttribute('data-octo-custom-tooltip', '1');
+          input.setAttribute('data-octo-custom-placeholder', '1');
           input.setAttribute('placeholder', label);
-        } else if (input.hasAttribute('data-octo-custom-tooltip')) {
-          input.removeAttribute('data-octo-custom-tooltip');
+        } else if (input.hasAttribute('data-octo-custom-placeholder')) {
+          input.removeAttribute('data-octo-custom-placeholder');
           input.setAttribute('placeholder', orig.placeholder || 'Найти на странице');
           window.octoI18n?.refresh?.();
         }
@@ -1647,10 +1686,10 @@
 
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
       if (label) {
-        target.setAttribute('data-octo-custom-tooltip', '1');
+        target.setAttribute('data-octo-custom-placeholder', '1');
         target.setAttribute('placeholder', label);
-      } else if (target.hasAttribute('data-octo-custom-tooltip')) {
-        target.removeAttribute('data-octo-custom-tooltip');
+      } else if (target.hasAttribute('data-octo-custom-placeholder')) {
+        target.removeAttribute('data-octo-custom-placeholder');
         target.setAttribute('placeholder', orig.placeholder || '');
         window.octoI18n?.refresh?.();
       }
@@ -1866,17 +1905,19 @@
   const childWinKey = detectChildWindowKey();
   if (childWinKey && window.octo && typeof window.octo.uiCustom === 'object') {
     let latestMap = window.octo.uiCustom || {};
+    let observer = null;
     let rafId = 0;
     const scheduleApply = () => {
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
         applyAll(latestMap);
+        observer?.takeRecords();
       });
     };
     const startChildSync = () => {
       applyAll(latestMap);
-      const observer = new MutationObserver(scheduleApply);
+      observer = new MutationObserver(scheduleApply);
       observer.observe(document.body, { childList: true, subtree: true });
     };
     if (document.readyState === 'loading') {
@@ -1888,6 +1929,7 @@
       window.octo.onUiCustom((nextMap) => {
         latestMap = nextMap && typeof nextMap === 'object' ? nextMap : {};
         applyAll(latestMap);
+        observer?.takeRecords();
       });
     }
   }
@@ -1906,6 +1948,7 @@
     applyComponentFont,
     syncTopbarGroupVisibility,
     getPageTitle,
+    translateLabel,
     tr,
   };
 })();

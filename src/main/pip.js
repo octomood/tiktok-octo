@@ -1,10 +1,17 @@
 'use strict';
 
 const { screen } = require('electron');
-const { ctx, layout, pushState, toast, setPanelOpen, setPaletteOpen } = require('./app-context');
+const {
+  ctx,
+  layout,
+  pushState,
+  toast,
+  setPanelOpen,
+  setPaletteOpen,
+  restoreChromeHeight,
+} = require('./app-context');
 const { readState, writeState } = require('./store');
 const { evalInPage } = require('./page-eval');
-const { TITLEBAR_H } = require('./shared');
 const { refreshTrayMenu } = require('./tray');
 const find = require('./find');
 
@@ -739,7 +746,7 @@ async function enter() {
   if (win.isMaximized()) win.unmaximize();
 
   ctx.pipActive = true;
-  ctx.chromeHeight = BAR_H;
+  ctx.chromeHeight = Math.round(BAR_H * (ctx.uiScale || 1));
   win.setMinimumSize(MIN_W, MIN_H);
   win.setSkipTaskbar(true);
   win.setAlwaysOnTop(true, 'floating');
@@ -816,7 +823,7 @@ function exit({ silent = false, restore = true } = {}) {
       }
     }
 
-    ctx.chromeHeight = TITLEBAR_H;
+    restoreChromeHeight();
     layout();
 
     if (saved && saved.minimized) {
@@ -969,6 +976,7 @@ function reset() {
 sync();
 
 module.exports = {
+  sync,
   enter,
   exit,
   toggle,

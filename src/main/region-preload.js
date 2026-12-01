@@ -14,7 +14,7 @@ const { ipcRenderer, webFrame, webUtils } = require('electron');
  * ссылаться ни на что снаружи — только на переданный config.
  */
 function installRegion(config) {
-  const { locale, timezone } = config;
+  const { locale, timezone, country } = config;
 
   try {
     const languages = [locale, locale.split('-')[0], 'en-US', 'en'].filter(
@@ -35,10 +35,11 @@ function installRegion(config) {
 
   // Intl по умолчанию берёт часовой пояс и локаль из системы.
   if (timezone) {
+    const OriginalDateTimeFormat = Intl.DateTimeFormat;
     try {
-      const OriginalDateTimeFormat = Intl.DateTimeFormat;
       const WrappedDateTimeFormat = function (locales, options) {
-        const next = Object.assign({ timeZone: timezone }, options || {});
+        const next = Object.assign({}, options || {});
+        if (!next.timeZone) next.timeZone = timezone;
         return new OriginalDateTimeFormat(locales || locale, next);
       };
       WrappedDateTimeFormat.prototype = OriginalDateTimeFormat.prototype;
@@ -49,35 +50,93 @@ function installRegion(config) {
       /* Intl может быть заморожен страницей */
     }
 
-    // Date.getTimezoneOffset() читает системную зону напрямую, мимо Intl.
+    // Date.getTimezoneOffset() и строковые методы читают системную зону напрямую, мимо Intl.
     try {
-      const formatter = new Intl.DateTimeFormat('en-US', {
+      const MONTHS = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
+      const formatter = new OriginalDateTimeFormat('en-US', {
         timeZone: timezone,
-        hourCycle: 'h23',
+        weekday: 'short',
         year: 'numeric',
-        month: '2-digit',
+        month: 'short',
         day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
+        hourCycle: 'h23',
+      });
+      const tzNameFormatter = new OriginalDateTimeFormat('en-US', {
+        timeZone: timezone,
+        timeZoneName: 'long',
       });
 
-      Date.prototype.getTimezoneOffset = function () {
-        const time = this.getTime();
-        if (Number.isNaN(time)) return NaN;
-        const parts = formatter.formatToParts(this);
+      const zonedParts = (date) => {
+        const time = date.getTime();
+        if (Number.isNaN(time)) return null;
         const map = {};
-        for (const part of parts) map[part.type] = part.value;
+        for (const part of formatter.formatToParts(date)) map[part.type] = part.value;
+        const monthIdx = MONTHS.indexOf(map.month);
+        if (monthIdx < 0) return null;
         const asUTC = Date.UTC(
           Number(map.year),
-          Number(map.month) - 1,
+          monthIdx,
           Number(map.day),
           Number(map.hour),
           Number(map.minute),
           Number(map.second),
         );
         const wholeSeconds = Math.floor(time / 1000) * 1000;
-        return -(asUTC - wholeSeconds) / 60000;
+        const offsetMin = Math.round((asUTC - wholeSeconds) / 60000);
+        let tzName = '';
+        for (const part of tzNameFormatter.formatToParts(date)) {
+          if (part.type === 'timeZoneName') {
+            tzName = part.value;
+            break;
+          }
+        }
+        return { map, offsetMin, tzName };
+      };
+
+      const formatOffset = (offsetMin) => {
+        const sign = offsetMin >= 0 ? '+' : '-';
+        const abs = Math.abs(offsetMin);
+        const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+        const mm = String(abs % 60).padStart(2, '0');
+        return `GMT${sign}${hh}${mm}`;
+      };
+
+      Date.prototype.getTimezoneOffset = function () {
+        const info = zonedParts(this);
+        return info ? -info.offsetMin : NaN;
+      };
+      Date.prototype.toDateString = function () {
+        const info = zonedParts(this);
+        if (!info) return 'Invalid Date';
+        return `${info.map.weekday} ${info.map.month} ${info.map.day} ${info.map.year}`;
+      };
+      Date.prototype.toTimeString = function () {
+        const info = zonedParts(this);
+        if (!info) return 'Invalid Date';
+        const suffix = info.tzName ? ` (${info.tzName})` : '';
+        return `${info.map.hour}:${info.map.minute}:${info.map.second} ${formatOffset(info.offsetMin)}${suffix}`;
+      };
+      Date.prototype.toString = function () {
+        const info = zonedParts(this);
+        if (!info) return 'Invalid Date';
+        const suffix = info.tzName ? ` (${info.tzName})` : '';
+        return `${info.map.weekday} ${info.map.month} ${info.map.day} ${info.map.year} ${info.map.hour}:${info.map.minute}:${info.map.second} ${formatOffset(info.offsetMin)}${suffix}`;
       };
     } catch {
       /* оставляем системную зону */
@@ -114,6 +173,108 @@ function installRegion(config) {
       }
     } catch {
       /* геолокация отключена политикой */
+    }
+  }
+
+  // TikTok кладёт страну из Geo-IP в __UNIVERSAL_DATA_FOR_REHYDRATION__ и затем
+  // передаёт её в /api/recommend/item_list и /api/explore/item_list до подписи
+  // запроса. Подменяем webapp.app-context до гидрации, чтобы лента и поиск
+  // подстраивались под выбранную страну, не ломая подписи веб-клиента.
+  if (country) {
+    const patchRehydration = (data) => {
+      if (!data || typeof data !== 'object') return data;
+      const scope = data.__DEFAULT_SCOPE__;
+      if (!scope || typeof scope !== 'object') return data;
+      const appCtx = scope['webapp.app-context'];
+      if (appCtx && typeof appCtx === 'object') {
+        appCtx.region = country;
+        if ('priorityRegion' in appCtx) appCtx.priorityRegion = country;
+        if ('priority_region' in appCtx) appCtx.priority_region = country;
+      }
+      return data;
+    };
+
+    const origParse = JSON.parse;
+    try {
+      JSON.parse = function (text, reviver) {
+        const parsed = origParse.call(this, text, reviver);
+        if (
+          typeof text === 'string' &&
+          text.length > 100 &&
+          text.indexOf('"webapp.app-context"') !== -1
+        ) {
+          patchRehydration(parsed);
+        }
+        return parsed;
+      };
+    } catch {
+      /* JSON заморожен */
+    }
+
+    try {
+      let stored = patchRehydration(window.__UNIVERSAL_DATA_FOR_REHYDRATION__);
+      Object.defineProperty(window, '__UNIVERSAL_DATA_FOR_REHYDRATION__', {
+        configurable: true,
+        enumerable: true,
+        get: () => stored,
+        set: (next) => {
+          stored = patchRehydration(next);
+        },
+      });
+    } catch {
+      /* свойство уже зафиксировано */
+    }
+
+    try {
+      const patchScriptNode = (node) => {
+        if (!node || node.id !== '__UNIVERSAL_DATA_FOR_REHYDRATION__') return false;
+        const raw = node.textContent;
+        if (!raw || raw.indexOf('"webapp.app-context"') === -1) return false;
+        try {
+          const parsed = origParse(raw);
+          patchRehydration(parsed);
+          node.textContent = JSON.stringify(parsed);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      const existing = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+      if (!patchScriptNode(existing) && typeof MutationObserver === 'function') {
+        const observer = new MutationObserver((mutations) => {
+          for (const mutation of mutations) {
+            for (const added of mutation.addedNodes) {
+              if (!added || added.nodeType !== 1) continue;
+              if (patchScriptNode(added)) {
+                observer.disconnect();
+                return;
+              }
+              if (typeof added.querySelector === 'function') {
+                const inner = added.querySelector('#__UNIVERSAL_DATA_FOR_REHYDRATION__');
+                if (patchScriptNode(inner)) {
+                  observer.disconnect();
+                  return;
+                }
+              }
+            }
+          }
+        });
+        observer.observe(document.documentElement || document, {
+          childList: true,
+          subtree: true,
+        });
+        document.addEventListener(
+          'DOMContentLoaded',
+          () => {
+            patchScriptNode(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__'));
+            observer.disconnect();
+          },
+          { once: true },
+        );
+      }
+    } catch {
+      /* DOM недоступен */
     }
   }
 

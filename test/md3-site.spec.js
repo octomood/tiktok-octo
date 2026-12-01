@@ -568,14 +568,15 @@ test('MD3 дизайн для всего сайта: все элементы, SP
         shadowBtnBg: 'rgb(254, 44, 85)', // #fe2c55 — исходная кнопка в shadow root
       });
 
-    // 5. Повторное включение возвращает MD3, а светлая тема переводит на светлую палитру MD3.
+    // 5. Повторное включение возвращает MD3, а светлая тема TikTok (переключатель
+    // «Тёмная тема везде») переводит сайт на светлую палитру, не меняя оболочку.
     await md3Switch.click();
     await expect(md3Switch).toHaveAttribute('aria-checked', 'true');
     await expect
       .poll(() => site.evaluate(() => document.documentElement.getAttribute('data-octo-md3')))
       .toBe('dark');
 
-    await page.selectOption('#themeModeSelect', 'light');
+    await page.evaluate(() => window.octo.cmd('cosmetic', 'dark-theme'));
     await expect
       .poll(async () => {
         try {
@@ -639,7 +640,7 @@ test('MD3 дизайн для всего сайта: все элементы, SP
     // 7. Страница сообщений (/messages с iframe Business Suite): пустая левая
     // колонка и заглушка 💬 скрываются, iframe занимает всю ширину, а белые
     // шапки, активный диалог, кнопки и тёмный текст перекрашиваются в MD3.
-    await page.selectOption('#themeModeSelect', 'dark');
+    await page.evaluate(() => window.octo.cmd('cosmetic', 'dark-theme'));
     await expect
       .poll(async () => {
         try {
@@ -2452,11 +2453,26 @@ test('MD3 на странице сообщений: подложки не миг
       });
 
     // Повторное выполнение MD3-скрипта (как при did-finish-load / schedule)
-    // не должно падать с ReferenceError по lastScanAt/state.
+    // не должно падать с ReferenceError по lastScanAt/state, а переключение AMOLED/light обновляет MODE/AMOLED.
     const { syncScript } = require('../src/main/md3-site');
-    const rerunResult = await site.evaluate((code) => window.eval(code), syncScript(true, false));
+    const darkScript = syncScript(true, false);
+    expect(darkScript).toContain('(?:expand|collapse)\\s*sidebar');
+    const rerunResult = await site.evaluate((code) => window.eval(code), darkScript);
     expect(rerunResult).toBe(0);
     await expect(site.evaluate(() => Boolean(window.__octoMd3))).resolves.toBe(true);
+
+    await site.evaluate((code) => window.eval(code), syncScript(true, true));
+    await expect(
+      site.evaluate(() => document.documentElement.getAttribute('data-octo-md3-amoled')),
+    ).resolves.toBe('true');
+
+    await site.evaluate((code) => window.eval(code), syncScript(false, false));
+    await expect(
+      site.evaluate(() => ({
+        mode: document.documentElement.getAttribute('data-octo-md3'),
+        amoled: document.documentElement.getAttribute('data-octo-md3-amoled'),
+      })),
+    ).resolves.toEqual({ mode: 'light', amoled: null });
   } finally {
     if (app) await app.close();
     await new Promise((resolve) => server.close(resolve));

@@ -33,7 +33,7 @@ body.annotator {
   flex-wrap: wrap;
   gap: 2px;
   padding: 3px;
-  border-radius: 9999px;
+  border-radius: 20px;
   background: var(--md-surface-container, #2b263d);
 }
 
@@ -69,33 +69,43 @@ body.annotator {
 
 .annotator-tool:first-child,
 .annotator-btn:first-child {
-  border-radius: 24px 6px 6px 24px;
+  border-start-start-radius: 24px;
+  border-end-start-radius: 24px;
 }
 
 .annotator-tool:last-child,
 .annotator-btn:last-child {
-  border-radius: 6px 24px 24px 6px;
+  border-start-end-radius: 24px;
+  border-end-end-radius: 24px;
 }
 
-.annotator-tool:hover,
-.annotator-btn:hover {
+.annotator-tool:hover:not(:disabled),
+.annotator-btn:hover:not(:disabled) {
   background: var(--md-state-hover, rgba(140, 132, 169, 0.16));
   color: var(--md-on-surface, #ddd2e0);
   border-radius: 12px;
 }
 
-.annotator-tool:first-child:hover,
-.annotator-btn:first-child:hover {
-  border-radius: 24px 12px 12px 24px;
+.annotator-tool:first-child:hover:not(:disabled),
+.annotator-btn:first-child:hover:not(:disabled) {
+  border-start-start-radius: 24px;
+  border-end-start-radius: 24px;
 }
 
-.annotator-tool:last-child:hover,
-.annotator-btn:last-child:hover {
-  border-radius: 12px 24px 24px 12px;
+.annotator-tool:last-child:hover:not(:disabled),
+.annotator-btn:last-child:hover:not(:disabled) {
+  border-start-end-radius: 24px;
+  border-end-end-radius: 24px;
 }
 
-.annotator-tool:active,
-.annotator-btn:active {
+.annotator-tool:disabled,
+.annotator-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.annotator-tool:active:not(:disabled),
+.annotator-btn:active:not(:disabled) {
   transform: scale(0.95);
   border-radius: 24px;
 }

@@ -92,7 +92,7 @@ function sanitizeText(value) {
 
   text = text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi, '$1<скрыто>@');
   text = text.replace(
-    /((?:token|secret|password|passwd|api[_-]?key|cookie|set-cookie|authorization|sessionid|sid_tt|uid_tt|passport_csrf_token|mstoken|ttwid|access_token|refresh_token|id_token|part|code|state)\s*[:=]\s*)[^\s,;'"&]+/gi,
+    /\b((?:token|secret|password|passwd|api[_-]?key|cookie|set-cookie|authorization|sessionid|sid_tt|uid_tt|passport_csrf_token|mstoken|ttwid|access_token|refresh_token|id_token|part|code|state)\s*[:=]\s*)[^\s,;'"&]+/gi,
     '$1<скрыто>',
   );
   text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer <скрыто>');

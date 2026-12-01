@@ -28,7 +28,8 @@ const DEFAULT_SETTINGS = {
 };
 
 function baseDir() {
-  return app.getPath('userData');
+  if (app && typeof app.getPath === 'function') return app.getPath('userData');
+  return process.env.OCTO_USER_DATA || '';
 }
 
 function statePath() {
@@ -55,6 +56,30 @@ function ensureDirs() {
   fs.mkdirSync(pluginsDir(), { recursive: true });
 }
 
+let stateCache = null;
+let registryCache = null;
+
+function statFile(file) {
+  try {
+    const stat = fs.statSync(file);
+    return { mtimeMs: stat.mtimeMs, size: stat.size };
+  } catch {
+    return null;
+  }
+}
+
+function cacheMatches(cache, file, stat) {
+  if (!cache || cache.file !== file) return false;
+  if (!stat) return cache.missing === true;
+  return !cache.missing && cache.mtimeMs === stat.mtimeMs && cache.size === stat.size;
+}
+
+function makeCacheEntry(file, stat, data) {
+  return stat
+    ? { file, missing: false, mtimeMs: stat.mtimeMs, size: stat.size, data: structuredClone(data) }
+    : { file, missing: true, mtimeMs: 0, size: 0, data: structuredClone(data) };
+}
+
 function readJson(file, fallback) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -69,14 +94,15 @@ function writeJson(file, value) {
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
     fs.renameSync(tmp, file);
+    return true;
   } catch (err) {
     if (process.env.OCTO_DEBUG) console.warn('[octo] plugins state write failed:', err.message);
+    return false;
   }
 }
 
-function read() {
-  const raw = readJson(statePath(), {});
-  const plugins = raw && typeof raw.plugins === 'object' && raw.plugins ? raw.plugins : {};
+function normalizeState(raw) {
+  const plugins = raw && typeof raw.plugins === 'object' && raw.plugins ? { ...raw.plugins } : {};
   const settings = {
     ...DEFAULT_SETTINGS,
     ...(raw && typeof raw.settings === 'object' && raw.settings ? raw.settings : {}),
@@ -104,27 +130,49 @@ function read() {
   return { schema: SCHEMA, settings, plugins };
 }
 
+function readCached() {
+  const file = api.statePath();
+  const stat = statFile(file);
+  if (cacheMatches(stateCache, file, stat)) return stateCache.data;
+  const normalized = normalizeState(stat ? readJson(file, {}) : {});
+  stateCache = makeCacheEntry(file, stat, normalized);
+  return stateCache.data;
+}
+
+function read() {
+  return structuredClone(readCached());
+}
+
 function write(state) {
-  writeJson(statePath(), { schema: SCHEMA, ...state });
+  const file = api.statePath();
+  const payload = normalizeState(state);
+  if (writeJson(file, payload)) {
+    const stat = statFile(file);
+    stateCache = stat ? makeCacheEntry(file, stat, payload) : null;
+  } else {
+    stateCache = null;
+  }
 }
 
 function getSettings() {
-  return read().settings;
+  const settings = readCached().settings;
+  return { ...settings, registryUrls: [...settings.registryUrls] };
 }
 
 function saveSettings(patch) {
   const state = read();
   state.settings = { ...state.settings, ...patch };
   write(state);
-  return state.settings;
+  return getSettings();
 }
 
 function list() {
-  return Object.values(read().plugins);
+  return Object.values(readCached().plugins).map((entry) => structuredClone(entry));
 }
 
 function get(id) {
-  return read().plugins[id] || null;
+  const entry = Object.hasOwn(readCached().plugins, id) ? readCached().plugins[id] : null;
+  return entry ? structuredClone(entry) : null;
 }
 
 function set(record) {
@@ -134,22 +182,47 @@ function set(record) {
   write(state);
 }
 
+/** Точечно обновляет указанные поля записи плагина, не затирая соседние поля. */
+function patch(id, fields) {
+  if (typeof id !== 'string' || !id || !fields || typeof fields !== 'object') return null;
+  const state = read();
+  const current = Object.hasOwn(state.plugins, id) ? state.plugins[id] : null;
+  if (!current) return null;
+  const next = { ...current, ...fields };
+  state.plugins[id] = next;
+  write(state);
+  return structuredClone(next);
+}
+
 function remove(id) {
   const state = read();
-  if (!state.plugins[id]) return false;
+  if (!Object.hasOwn(state.plugins, id)) return false;
   delete state.plugins[id];
   write(state);
   return true;
 }
 
 function readRegistryCache() {
-  const raw = readJson(registryCachePath(), null);
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.plugins)) return null;
-  return raw;
+  const file = api.registryCachePath();
+  const stat = statFile(file);
+  if (cacheMatches(registryCache, file, stat)) {
+    return registryCache.data ? structuredClone(registryCache.data) : null;
+  }
+  const raw = stat ? readJson(file, null) : null;
+  const valid = raw && typeof raw === 'object' && Array.isArray(raw.plugins) ? raw : null;
+  registryCache = makeCacheEntry(file, stat, valid);
+  return valid ? structuredClone(valid) : null;
 }
 
 function writeRegistryCache(value) {
-  writeJson(registryCachePath(), value);
+  const file = api.registryCachePath();
+  if (writeJson(file, value)) {
+    const stat = statFile(file);
+    const valid = value && typeof value === 'object' && Array.isArray(value.plugins) ? value : null;
+    registryCache = stat ? makeCacheEntry(file, stat, valid) : null;
+  } else {
+    registryCache = null;
+  }
 }
 
 /** Удаляет папку плагина без выхода за пределы plugins/. */
@@ -168,14 +241,18 @@ function removePluginDir(id) {
 }
 
 function stats() {
-  const state = read();
   return {
-    installed: Object.keys(state.plugins).length,
+    installed: Object.keys(readCached().plugins).length,
     limit: LIMITS.maxPlugins,
   };
 }
 
-module.exports = {
+function resetCacheForTests() {
+  stateCache = null;
+  registryCache = null;
+}
+
+const api = {
   SCHEMA,
   DEFAULT_SETTINGS,
   statePath,
@@ -191,9 +268,13 @@ module.exports = {
   list,
   get,
   set,
+  patch,
   remove,
   readRegistryCache,
   writeRegistryCache,
   removePluginDir,
   stats,
+  resetCacheForTests,
 };
+
+module.exports = api;

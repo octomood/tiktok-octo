@@ -108,6 +108,54 @@ test('интерфейс: поиск настроек, масштаб, фоку�
       )
       .toBeLessThan(2);
     await expect(page.locator('#offlineScreen')).toHaveAttribute('role', 'alert');
+    await expect(page.locator('#chatResize')).toHaveAttribute('role', 'separator');
+    await expect(page.locator('#chatResize')).toHaveAttribute('tabindex', '0');
+
+    // Переключатели безопасности плагинов должны иметь доступное имя через aria-labelledby.
+    const switchNames = await page.evaluate(() =>
+      ['switchAllowUnsigned', 'switchRequireSignatures'].map((id) => {
+        const el = document.getElementById(id);
+        const ref = el?.getAttribute('aria-labelledby');
+        return ref ? document.getElementById(ref)?.textContent?.trim() || '' : '';
+      }),
+    );
+    expect(switchNames.every((name) => name.length > 0)).toBe(true);
+
+    // Палитра и диалог плагинов располагаются выше оверлея настроек.
+    const zIndexes = await page.evaluate(() => {
+      const z = (sel) => Number(getComputedStyle(document.querySelector(sel)).zIndex) || 0;
+      return { panel: z('#panel'), palette: z('#palette'), pluginDialog: z('#pluginDialog') };
+    });
+    expect(zIndexes.palette).toBeGreaterThan(zIndexes.panel);
+    expect(zIndexes.pluginDialog).toBeGreaterThan(zIndexes.palette);
+
+    // Кастомный select связывает триггер со списком listbox через aria-controls.
+    const scaleTrigger = page.locator('.octo-select-trigger[data-for="uiScaleSelect"]');
+    await expect(scaleTrigger).toHaveAttribute('aria-controls', 'octoSelectList');
+    await scaleTrigger.click();
+    await expect(page.locator('#octoSelectList')).toHaveAttribute('role', 'listbox');
+    await page.keyboard.press('Escape');
+
+    // Focus trap в панели настроек возвращает Tab обратно в панель.
+    await page.evaluate(() => {
+      const panel = document.getElementById('panel');
+      const items = [
+        ...panel.querySelectorAll('button, input, select, textarea, a[href], [tabindex]'),
+      ].filter(
+        (n) =>
+          !n.disabled &&
+          n.tabIndex >= 0 &&
+          !n.hidden &&
+          !n.closest('[hidden]') &&
+          n.offsetParent !== null,
+      );
+      items[items.length - 1]?.focus();
+    });
+    await page.keyboard.press('Tab');
+    expect(
+      await page.evaluate(() => document.getElementById('panel').contains(document.activeElement)),
+    ).toBe(true);
+    await page.locator('[data-cat-head="app"]').focus();
 
     await page.keyboard.press('Tab');
     const focus = await page.evaluate(() => {
@@ -152,6 +200,20 @@ test('интерфейс: поиск настроек, масштаб, фоку�
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
     expect(overflow).toBeLessThanOrEqual(2);
+
+    // В RTL логические углы сегментированных кнопок и направление ползунков зеркалятся.
+    const rtlStyles = await page.evaluate(() => {
+      const btn = document.querySelector('#welcome .welcome-btn:first-child');
+      const slider = document.querySelector('#panel .volume-range');
+      const btnStyle = btn ? getComputedStyle(btn) : null;
+      return {
+        btnStartTopRight: btnStyle ? parseFloat(btnStyle.borderTopRightRadius) : 0,
+        btnStartTopLeft: btnStyle ? parseFloat(btnStyle.borderTopLeftRadius) : 0,
+        sliderDir: slider ? getComputedStyle(slider).direction : '',
+      };
+    });
+    expect(rtlStyles.btnStartTopRight).toBeGreaterThan(rtlStyles.btnStartTopLeft);
+    expect(rtlStyles.sliderDir).toBe('rtl');
 
     // Масштаб переживает перезапуск.
     await app.close();

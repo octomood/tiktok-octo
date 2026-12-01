@@ -10,14 +10,23 @@ const logger = require('./logger');
  * выполняется сразу без ожидания конца загрузки и без подключения CDP-отладчика,
  * чтобы не провоцировать детекторы отладки на экранах входа и регистрации.
  */
-async function evalInPage(wc, scripts) {
+async function evalInPage(wc, scripts, { userGesture = false } = {}) {
   if (!wc || wc.isDestroyed() || !scripts || scripts.length === 0) return;
 
   const target = wc.mainFrame || wc;
   if (!wc.isLoading()) {
     for (const script of scripts) {
-      target.executeJavaScript(script, false).catch(() => {
-        /* страница уже ушла */
+      target.executeJavaScript(script, Boolean(userGesture)).catch((err) => {
+        if (!wc.isDestroyed()) {
+          logger.throttled(
+            'page-eval-run',
+            5000,
+            'DEBUG',
+            'page-eval',
+            'evaluate failed',
+            err?.message,
+          );
+        }
       });
     }
     return;
@@ -28,7 +37,7 @@ async function evalInPage(wc, scripts) {
     scripts.map((script) =>
       wc.isDestroyed()
         ? Promise.resolve()
-        : target.executeJavaScript(script, false).catch((err) => {
+        : target.executeJavaScript(script, Boolean(userGesture)).catch((err) => {
             if (!wc.isDestroyed()) {
               logger.throttled(
                 'page-eval-run',

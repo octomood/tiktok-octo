@@ -4,11 +4,9 @@
  * «Градиентная обводка» — переливающаяся рамка вокруг ролика в ленте или по
  * краю окна приложения.
  *
- * Вся работа — один блок CSS, который собирается из настроек плагина и
- * вставляется через octo.page.injectCSS. Никаких скриптов на странице, сети и
- * доступа к её данным: только оформление. Вставленный CSS остаётся на странице
- * до выключения плагина, поэтому каждая новая настройка добавляет блок, который
- * перекрывает предыдущий, а не пытается удалить старое.
+ * Вся работа — один именованный блок CSS, который собирается из настроек
+ * плагина и обновляется через octo.page.setCSS / octo.page.removeCSS. Никаких
+ * скриптов на странице, сети и доступа к её данным: только оформление.
  */
 
 // data-e2e у TikTok стабильнее хешированных классов. article:has(video) —
@@ -22,7 +20,7 @@ const FEED_TARGETS = [
 ];
 
 const FEED_PSEUDO = FEED_TARGETS.map((selector) => `${selector}::after`).join(', ');
-const RESET_TARGETS = `${FEED_PSEUDO}, html::after`;
+const CSS_ID = 'gradient-frame';
 
 const SCOPES = ['feed', 'window', 'both'];
 const MODES = ['spin', 'flow', 'pulse', 'none'];
@@ -144,21 +142,9 @@ function ringDeclarations(current, position) {
 
 function buildCss() {
   const current = effect;
-  if (!current) return '';
-  const reset = [
-    `${RESET_TARGETS} {`,
-    '    content: none !important;',
-    '    animation: none !important;',
-    '    filter: none !important;',
-    '    background: none !important;',
-    '    opacity: 0;',
-    '    pointer-events: none !important;',
-    '  }',
-  ].join('\n');
+  if (!current || !current.enabled) return '';
 
-  if (!current.enabled) return reset;
-
-  const blocks = [reset];
+  const blocks = [];
   const drawFeed = current.scope === 'feed' || current.scope === 'both';
   const drawWindow = current.scope === 'window' || current.scope === 'both';
 
@@ -218,10 +204,21 @@ function buildCss() {
 }
 
 async function applyCss() {
+  if (!effect || !effect.enabled) {
+    if (!applied && !lastCss) return;
+    try {
+      await octo.page.removeCSS(CSS_ID);
+      lastCss = '';
+      applied = false;
+    } catch (error) {
+      octo.log('Не удалось убрать обводку:', error && error.message ? error.message : error);
+    }
+    return;
+  }
   const css = buildCss();
   if (applied && css === lastCss) return;
   try {
-    await octo.page.injectCSS(css);
+    await octo.page.setCSS(CSS_ID, css);
     lastCss = css;
     applied = true;
   } catch (error) {
@@ -252,7 +249,10 @@ octo.onSettingsChange((values) => {
   scheduleApply();
 });
 
-octo.onDeactivate(() => {
+octo.onDeactivate(async () => {
   if (applyTimer) clearTimeout(applyTimer);
   applyTimer = null;
+  applied = false;
+  lastCss = '';
+  await octo.page.removeCSS(CSS_ID).catch(() => {});
 });

@@ -133,6 +133,18 @@ test('заголовки входа, отсутствие CDP-отладчика
 
     await app.firstWindow();
 
+    let shellPage = app.windows().find((w) => w.url().startsWith('file://'));
+    for (let attempt = 0; attempt < 60 && !shellPage; attempt += 1) {
+      await new Promise((r) => setTimeout(r, 100));
+      shellPage = app.windows().find((w) => w.url().startsWith('file://'));
+    }
+    expect(shellPage).toBeTruthy();
+    await shellPage.evaluate(() => {
+      window.location.href = 'https://evil.example/';
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(shellPage.url()).toMatch(/^file:\/\//);
+
     const result = await app.evaluate(
       async ({ app: electronApp, BrowserWindow, session }, serverPort) => {
         electronApp.on('certificate-error', (event, _wc, _url, _err, _cert, callback) => {

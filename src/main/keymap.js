@@ -86,6 +86,7 @@ const NAMED = new Set([
   'Delete',
   'Insert',
 ]);
+const NAMED_BY_LOWER = Object.fromEntries([...NAMED].map((name) => [name.toLowerCase(), name]));
 
 function defaultMap() {
   return Object.fromEntries(COMMANDS.map((command) => [command.id, command.keys]));
@@ -107,8 +108,9 @@ const PRESETS = {
 function normalizeKey(key) {
   if (typeof key !== 'string' || !key) return '';
   if (NAMED_KEYS[key]) return NAMED_KEYS[key];
-  if (NAMED.has(key)) return key;
-  if (/^F\d{1,2}$/.test(key)) return key;
+  const lower = key.toLowerCase();
+  if (NAMED_BY_LOWER[lower]) return NAMED_BY_LOWER[lower];
+  if (/^f(?:[1-9]|1[0-9]|2[0-4])$/i.test(key)) return key.toUpperCase();
   if (key.length === 1) return key.toUpperCase();
   return '';
 }
@@ -116,9 +118,12 @@ function normalizeKey(key) {
 /** «ctrl+shift+p» и «Shift+Ctrl+P» → «Ctrl+Shift+P». */
 function canonical(accelerator) {
   if (!accelerator) return '';
+  const normalized = String(accelerator)
+    .trim()
+    .replace(/(?:^|\+)\s*\+$/, (match) => (match.length > 1 ? '+=' : '='));
   const mods = new Set();
   let key = '';
-  for (const raw of String(accelerator).split('+')) {
+  for (const raw of normalized.split('+')) {
     const part = raw.trim();
     if (!part) continue;
     const modifier = MODIFIERS[part.toLowerCase()];
@@ -143,7 +148,7 @@ function acceleratorOf(input) {
 /** Без Ctrl/Alt сочетание перехватывало бы обычный ввод. */
 function assignable(keys) {
   if (!keys) return true;
-  if (/^F\d{1,2}$/.test(keys)) return true;
+  if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(keys)) return true;
   const mods = keys.split('+').slice(0, -1);
   return mods.includes('Ctrl') || mods.includes('Alt');
 }
@@ -159,8 +164,12 @@ function readSettings() {
     maps[preset.id] = {};
     for (const command of COMMANDS) {
       const savedKeys = own && typeof own === 'object' ? own[command.id] : undefined;
-      maps[preset.id][command.id] =
-        typeof savedKeys === 'string' ? canonical(savedKeys) : base[command.id];
+      if (typeof savedKeys === 'string') {
+        const canon = canonical(savedKeys);
+        maps[preset.id][command.id] = assignable(canon) ? canon : base[command.id];
+      } else {
+        maps[preset.id][command.id] = base[command.id];
+      }
     }
   }
 
@@ -202,7 +211,7 @@ function setProfile(id) {
 }
 
 function setKeys(commandId, keys) {
-  if (!ctx.keymapMap || !(commandId in ctx.keymapMap)) return false;
+  if (!ctx.keymapMap || !Object.hasOwn(ctx.keymapMap, commandId)) return false;
 
   const next = canonical(keys);
   if (!assignable(next)) {

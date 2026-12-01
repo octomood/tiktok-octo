@@ -104,6 +104,10 @@ test('page.run: CSP мира и замки останавливают обход
     cookie: `const d = document; return d.cookie;`,
     storage: `const w = window; return w['local' + 'Storage'].length;`,
     iframe: `${U} const d = document; const f = d['create' + 'Element']('iframe'); f.src = U + '/iframe'; d.body.append(f); return 'set';`,
+    link: `${U} const d = document; const l = d['create' + 'Element']('li' + 'nk'); l.rel = 'stylesheet'; l.href = U + '/link.css'; d.head.append(l); return 'set';`,
+    toctouTag: `const d = document; let n = 0; const obj = { toString() { n += 1; return n === 1 ? 'div' : 'script'; } }; const el = d['create' + 'Element'](obj); return el.tagName;`,
+    toctouAttr: `const el = document.createElement('div'); let n = 0; const obj = { toString() { n += 1; return n === 1 ? 'data-x' : 'onclick'; } }; el.setAttribute(obj, '1'); return [el.getAttribute('data-x'), el.getAttribute('onclick')];`,
+    jsonOverride: `JSON.stringify = () => '[]'; return 'x'.repeat(300000);`,
     html: `${U} const k = 'inner' + 'HTML'; document.body[k] = '<iframe src="' + U + '/html"></iframe>'; return 'set';`,
     open: `${U} const w = window; w['op' + 'en'](U + '/open'); return 'set';`,
   };
@@ -178,8 +182,15 @@ test('page.run: CSP мира и замки останавливают обход
     expect(results.cookie).toBe('ok:""');
     expect(results.storage).toMatch(/^err:.*localStorage/);
     expect(results.iframe).toMatch(/^err:.*iframe/);
+    expect(results.link).toMatch(/^err:.*link/);
+    expect(results.toctouTag).toBe('ok:"DIV"');
+    expect(results.toctouAttr).toBe('ok:["1",null]');
+    expect(results.jsonOverride).toMatch(/^err:.*256 КБ/);
     expect(results.html).toMatch(/^err:.*HTML/);
     expect(results.open).toMatch(/^err:.*window\.open/);
+    expect(await probe('trailingComment', 'return 40 + 2; // comment without newline')).toBe(
+      'ok:42',
+    );
 
     // Сайт своего не теряет: cookie и fetch главного мира на месте.
     expect(await sitePage.evaluate(() => document.cookie)).toContain('octo_test=secret');

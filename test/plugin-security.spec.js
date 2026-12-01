@@ -597,3 +597,47 @@ test('скрипты подписи: без ключа не собирают, ч
     fs.rmSync(out, { recursive: true, force: true });
   }
 });
+
+test('аудит: 100+ предупреждений не отключают блокировку следующих файлов, SVG и image-set', () => {
+  const manifest = manifestWith();
+  const warnLines = Array.from(
+    { length: 120 },
+    (_v, idx) => `atob('a'); postMessage(${idx});`,
+  ).join('\n');
+  const floodReport = scanFiles(
+    new Map([
+      ['plugin.json', Buffer.from(JSON.stringify(rawManifest()))],
+      ['a-warnings.js', Buffer.from(warnLines)],
+      ['index.js', Buffer.from("const fs = require('fs'); eval('1');")],
+      ['payload.exe', Buffer.from('MZ')],
+    ]),
+    manifest,
+  );
+  expect(floodReport.verdict).toBe('blocked');
+  expect(floodReport.blocked).toBeGreaterThanOrEqual(3);
+
+  const imageSetBypass = [
+    'a { background-image: image-set("data:text/plain,)" 0.1x, "https://evil.example/a" 1x) }',
+    'a { background-image: image-set("data:text/plain,\\")" 0.1x, "https://evil.example/b" 1x) }',
+  ];
+  for (const css of imageSetBypass) {
+    expect(validateCss(css).ok, css).toBe(false);
+  }
+
+  const svgBlocked = [
+    '<svg><foreignObject><div>x</div></foreignObject></svg>',
+    '<svg><circle onfocus="alert(1)" /></svg>',
+    '<svg><a href="javascript:alert(1)">x</a></svg>',
+  ];
+  for (const svg of svgBlocked) {
+    const report = scanFiles(
+      new Map([
+        ['plugin.json', Buffer.from(JSON.stringify(rawManifest()))],
+        ['index.js', Buffer.from("octo.notify('ok');")],
+        ['icon.svg', Buffer.from(svg)],
+      ]),
+      manifest,
+    );
+    expect(report.verdict, svg).toBe('blocked');
+  }
+});

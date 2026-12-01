@@ -276,6 +276,33 @@ test('настройки: экспорт, импорт, ежедневная к�
         ),
       )
       .toBe('PROXY 127.0.0.1:9090');
+
+    // Некорректный прокси без порта отфильтровывается, а параметры темы и zoomFactor > 2 применяются сразу.
+    const liveImport = path.join(userData, 'live-settings.json');
+    fs.writeFileSync(
+      liveImport,
+      JSON.stringify({
+        app: 'TikTok Octo',
+        kind: 'tiktok-octo-settings',
+        schema: 1,
+        settings: {
+          zoomFactor: 2.5,
+          themeAmoled: true,
+          themePalette: 'cobalt-ocean',
+          region: { preset: 'off', proxy: 'socks5://127.0.0.1' },
+        },
+      }),
+    );
+    await page2.evaluate((file) => window.octo.cmd('settingsImport', { path: file }), liveImport);
+    await waitForValue(
+      () => readJson(stateFile).zoomFactor,
+      (value) => value === 2.5,
+      'импорт масштаба 2.5',
+    );
+    await expect(page2.locator('#panelZoom')).toHaveText('250 %');
+    expect(readJson(stateFile).region.proxy).toBeUndefined();
+    expect(readJson(stateFile).themeAmoled).toBe(true);
+    await expect(page2.locator('html')).toHaveAttribute('data-palette', 'cobalt-ocean');
   } finally {
     if (app) await app.close();
     fs.rmSync(userData, { recursive: true, force: true });

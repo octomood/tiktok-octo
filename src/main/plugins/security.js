@@ -360,7 +360,8 @@ function decodeCss(text) {
           const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
           return valid ? String.fromCodePoint(code) : '\uFFFD';
         }
-        return newline ? '' : char;
+        if (newline) return '';
+        return char === '"' || char === "'" ? `\\${char}` : char;
       },
     );
 }
@@ -390,16 +391,29 @@ function cssUrlTargets(decoded) {
   while ((match = setRe.exec(decoded)) !== null) {
     let depth = 1;
     let end = setRe.lastIndex;
+    let quote = '';
+    let escaped = false;
     while (end < decoded.length && depth > 0) {
-      if (decoded[end] === '(') depth += 1;
-      else if (decoded[end] === ')') depth -= 1;
+      const ch = decoded[end];
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '(') {
+        depth += 1;
+      } else if (ch === ')') {
+        depth -= 1;
+      }
       end += 1;
     }
-    const body = decoded.slice(setRe.lastIndex, end);
-    const stringRe = /"([^"]*)"|'([^']*)'/g;
+    const body = decoded.slice(setRe.lastIndex, depth === 0 ? end - 1 : end);
+    const stringRe = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g;
     let item;
     while ((item = stringRe.exec(body)) !== null) {
-      targets.push({ value: item[1] ?? item[2] ?? '', index: match.index });
+      const rawStr = (item[1] ?? item[2] ?? '').replace(/\\(["'])/g, '$1');
+      targets.push({ value: rawStr, index: match.index });
     }
   }
   return targets;
@@ -438,7 +452,7 @@ const SVG_RULES = [
   {
     id: 'svg-script',
     severity: 'block',
-    re: /<script\b|on(?:load|error|click|mouseover)\s*=/i,
+    re: /<script\b|<foreignObject\b|\bon[a-z]+\s*=|javascript\s*:/i,
     message: 'Скрипты внутри SVG запрещены',
   },
   {
@@ -1058,8 +1072,6 @@ function scanFiles(files, manifest) {
     } else if (extensionOf(name) === '.svg') {
       scanText(buffer.toString('utf8'), name, SVG_RULES, findings);
     }
-
-    if (findings.length >= 100) break;
   }
 
   if (totalBytes > LIMITS.totalBytes) {
@@ -1083,7 +1095,7 @@ function scanFiles(files, manifest) {
   return {
     verdict,
     score: blocked.length * 100 + warnings.length * 5,
-    findings: unique.slice(0, 100),
+    findings: [...blocked, ...warnings.slice(0, 100)],
     blocked: blocked.length,
     warnings: warnings.length,
     files: files.size,

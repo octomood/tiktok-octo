@@ -4,7 +4,13 @@ const { app, ipcMain, session, safeStorage } = require('electron');
 const { ctx, pushState, toast } = require('./app-context');
 const { readState, writeState } = require('./store');
 const { HOME_URL, PARTITION } = require('./shared');
-const { REGION_PRESETS, findPreset } = require('./region-catalog');
+const {
+  POPULAR_REGION_IDS,
+  REGION_CONTINENTS,
+  findPreset,
+  regionLabel,
+  listRegions,
+} = require('./region-catalog');
 const { SITE_LANGUAGES, findSiteLanguage, findAppLanguage } = require('./language-catalog');
 const { showMessageBox } = require('./dialogs');
 const { t } = require('./i18n');
@@ -62,34 +68,42 @@ function activeSiteLanguage() {
   return findSiteLanguage(ctx.siteLanguage);
 }
 
-/** Cookie default_lang — документированный способ сказать TikTok о языке. */
-async function applySiteLanguageCookie(ses, { clear = false } = {}) {
-  if (!ses) return;
-  const site = activeSiteLanguage();
+function appLocale() {
+  return findAppLanguage(ctx.language).locale;
+}
 
-  if (!site) {
-    if (!clear) return;
-    let cookies = [];
-    try {
-      cookies = await ses.cookies.get({ name: 'default_lang' });
-    } catch {
-      return;
-    }
-    for (const cookie of cookies) {
-      const host = String(cookie.domain || 'www.tiktok.com').replace(/^\./, '');
-      try {
-        await ses.cookies.remove(`https://${host}${cookie.path || '/'}`, cookie.name);
-      } catch {
-        /* cookie уже удалена */
-      }
-    }
+function localizedLabel(preset) {
+  return regionLabel(preset, appLocale());
+}
+
+function listForUi() {
+  return listRegions(appLocale());
+}
+
+async function removeTikTokCookies(ses, name) {
+  if (!ses || !name) return;
+  let cookies = [];
+  try {
+    cookies = await ses.cookies.get({ name });
+  } catch {
     return;
   }
+  for (const cookie of cookies) {
+    const host = String(cookie.domain || 'www.tiktok.com').replace(/^\./, '');
+    try {
+      await ses.cookies.remove(`https://${host}${cookie.path || '/'}`, cookie.name);
+    } catch {
+      /* cookie уже удалена */
+    }
+  }
+}
 
+async function setTikTokCookie(ses, name, value) {
+  if (!ses || !name) return;
   const expirationDate = Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60;
   const common = {
-    name: 'default_lang',
-    value: site.tiktok,
+    name,
+    value,
     path: '/',
     secure: true,
     expirationDate,
@@ -105,8 +119,40 @@ async function applySiteLanguageCookie(ses, { clear = false } = {}) {
     try {
       await ses.cookies.set(cookie);
     } catch (err) {
-      if (process.env.OCTO_DEBUG) console.warn('[octo] language cookie failed:', err.message);
+      if (process.env.OCTO_DEBUG) console.warn(`[octo] ${name} cookie failed:`, err.message);
     }
+  }
+}
+
+/** Cookie default_lang — документированный способ сказать TikTok о языке. */
+async function applySiteLanguageCookie(ses, { clear = false } = {}) {
+  if (!ses) return;
+  const site = activeSiteLanguage();
+
+  if (!site) {
+    if (clear) await removeTikTokCookies(ses, 'default_lang');
+    return;
+  }
+
+  await setTikTokCookie(ses, 'default_lang', site.tiktok);
+}
+
+/**
+ * Cookie store-country-code подсказывает TikTok выбранный регион ещё до
+ * выполнения JS на странице. При siteLanguage === 'auto' очищаем старую
+ * default_lang, чтобы рекомендации опирались на Accept-Language региона.
+ */
+async function applyRegionCookies(ses, { clear = false } = {}) {
+  if (!ses) return;
+  const preset = activePreset();
+  if (preset.id === 'off') {
+    if (clear) await removeTikTokCookies(ses, 'store-country-code');
+    return;
+  }
+
+  await setTikTokCookie(ses, 'store-country-code', preset.id);
+  if (ctx.siteLanguage === 'auto') {
+    await removeTikTokCookies(ses, 'default_lang');
   }
 }
 
@@ -268,9 +314,10 @@ async function resetSiteData() {
     require('./profile-route').clearKnownProfilePath(
       require('./profiles').activePartition() || PARTITION,
     );
-    // Сброс стёр cookie темы и языка — вернём их до перезагрузки страницы.
+    // Сброс стёр cookie темы, языка и региона — вернём их до перезагрузки страницы.
     await cosmetics.prepareTheme(ses);
     await applySiteLanguageCookie(ses);
+    await applyRegionCookies(ses);
     wc.loadURL(HOME_URL);
     logger.info('region', 'site data cleared');
     toast('Данные TikTok сброшены — войдите заново');
@@ -455,13 +502,21 @@ function refreshProxy() {
 
 /** После импорта настроек: применить сохранённый адрес без перезапуска. */
 function applySavedProxy() {
+  if (ctx.region.proxy && ctx.dpi.enabled) {
+    dpiBypass.stop();
+    ctx.dpi = { enabled: false, active: false, port: 0 };
+    writeState({ dpiBypass: false });
+  }
   refreshProxy();
 }
 
 function applyRequestHeaders(details) {
   const preset = activePreset();
   const site = activeSiteLanguage();
-  const acceptLanguage = site?.acceptLanguage || preset.acceptLanguage;
+  // Когда выбран регион, его Accept-Language приоритетнее языка интерфейса сайта:
+  // сам интерфейс TikTok удерживается cookie default_lang, а заголовок помогает
+  // рекомендациям и выдаче подстраиваться под выбранную страну.
+  const acceptLanguage = preset.id !== 'off' ? preset.acceptLanguage : site?.acceptLanguage || '';
   if (!acceptLanguage || !details?.requestHeaders) return;
   for (const key of Object.keys(details.requestHeaders)) {
     if (key.toLowerCase() === 'accept-language') delete details.requestHeaders[key];
@@ -470,13 +525,14 @@ function applyRequestHeaders(details) {
 }
 
 /**
- * Восстанавливает сохранённый прокси и cookie языка при старте persistent-сессии.
+ * Восстанавливает сохранённый прокси и cookie языка/региона при старте сессии.
  * Перехватчик onBeforeSendHeaders регистрируется единым местом в session.js,
  * чтобы не перетирать другие модификации заголовков той же сессии.
  */
 function installSessionHooks(ses) {
   proxyReady = applyProxy(ses);
   applySiteLanguageCookie(ses).catch(() => {});
+  applyRegionCookies(ses).catch(() => {});
 }
 
 function setPreset(id) {
@@ -486,8 +542,20 @@ function setPreset(id) {
   logger.info('region', 'preset changed', { from: ctx.region.preset, to: preset.id });
   ctx.region.preset = preset.id;
   persist({ preset: preset.id });
-  reloadView();
-  toast(preset.id === 'off' ? 'Подмена региона выключена' : `Регион: ${preset.label}`);
+
+  const ses = appSession();
+  Promise.resolve()
+    .then(() => applyRegionCookies(ses, { clear: preset.id === 'off' }))
+    .then(() =>
+      ses?.clearStorageData?.({
+        origin: 'https://www.tiktok.com',
+        storages: ['cachestorage'],
+      }),
+    )
+    .catch(() => {})
+    .finally(() => reloadView(true));
+
+  toast(preset.id === 'off' ? 'Подмена региона выключена' : `Регион: ${localizedLabel(preset)}`);
   pushState();
   onChange?.();
   return preset.id;
@@ -620,6 +688,12 @@ function setDpiBypass(enabled) {
   return dpiTask;
 }
 
+/** Остановить локальный обход DPI при выходе из приложения. */
+function stopDpi() {
+  dpiBypass.stop();
+  ctx.dpi = { enabled: false, active: false, port: 0 };
+}
+
 /** Восстановить включённый обход при старте — до первой загрузки страницы. */
 async function prepareDpi() {
   if (readState().dpiBypass !== true) return;
@@ -634,14 +708,34 @@ async function prepareDpi() {
   }
 }
 
+function countryMenuItem(entry) {
+  return {
+    label: entry.label,
+    native: true,
+    type: 'radio',
+    checked: ctx.region.preset === entry.id,
+    click: () => setPreset(entry.id),
+  };
+}
+
 function menuItems() {
+  const items = listForUi();
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const popular = POPULAR_REGION_IDS.map((id) => byId.get(id)).filter(Boolean);
+  const continentSubmenus = REGION_CONTINENTS.map((cont) => ({
+    label: cont.label,
+    submenu: items.filter((item) => item.continent === cont.id).map(countryMenuItem),
+  })).filter((entry) => entry.submenu.length > 0);
+
   return [
-    ...REGION_PRESETS.map((preset) => ({
-      label: preset.label,
+    {
+      label: 'Не подменять',
       type: 'radio',
-      checked: ctx.region.preset === preset.id,
-      click: () => setPreset(preset.id),
-    })),
+      checked: ctx.region.preset === 'off',
+      click: () => setPreset('off'),
+    },
+    { label: 'Популярные', submenu: popular.map(countryMenuItem) },
+    ...continentSubmenus,
     { type: 'separator' },
     {
       label: 'Обход DPI (экспериментально)',
@@ -665,17 +759,23 @@ function installIpc() {
   ipcMain.on('octo:region-config', (event) => {
     const preset = activePreset();
     const site = activeSiteLanguage();
-    const locale = site?.locale || preset.locale;
-    if (!locale) {
-      event.returnValue = null;
+    if (preset.id !== 'off') {
+      event.returnValue = {
+        locale: preset.locale,
+        country: preset.id.toUpperCase(),
+        timezone: preset.timezone,
+        latitude: preset.latitude,
+        longitude: preset.longitude,
+      };
       return;
     }
-    event.returnValue = {
-      locale,
-      timezone: preset.timezone,
-      latitude: preset.latitude,
-      longitude: preset.longitude,
-    };
+    if (site?.locale) {
+      event.returnValue = {
+        locale: site.locale,
+      };
+      return;
+    }
+    event.returnValue = null;
   });
 }
 
@@ -720,7 +820,9 @@ module.exports = {
   setSiteLanguage,
   siteLanguageMenuItems,
   setProxy,
+  parseProxy,
   setDpiBypass,
+  stopDpi,
   prepareDpi,
   applySavedProxy,
   checkIp,
@@ -732,6 +834,8 @@ module.exports = {
   installIpc,
   installLoginHandler,
   applySiteLanguageCookie,
+  applyRegionCookies,
+  listForUi,
   whenProxyReady: () => proxyReady,
   menuItems,
   setOnChange,

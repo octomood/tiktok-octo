@@ -69,6 +69,11 @@
       btn.addEventListener('pointerenter', () => {
         if (!btn.disabled) setActive(buttons.indexOf(btn));
       });
+      btn.addEventListener('focus', () => {
+        if (btn.disabled) return;
+        activeIndex = buttons.indexOf(btn);
+        buttons.forEach((b, idx) => b.classList.toggle('is-active', idx === activeIndex));
+      });
 
       buttons.push(btn);
       listEl.append(btn);
@@ -90,6 +95,18 @@
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       step(-1);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      const first = buttons.findIndex((b) => !b.disabled);
+      if (first >= 0) setActive(first);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      for (let i = buttons.length - 1; i >= 0; i -= 1) {
+        if (!buttons[i].disabled) {
+          setActive(i);
+          break;
+        }
+      }
     } else if (event.key === 'Enter' && activeIndex >= 0 && buttons[activeIndex]) {
       event.preventDefault();
       if (!buttons[activeIndex].disabled) buttons[activeIndex].click();

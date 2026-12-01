@@ -56,8 +56,8 @@ function pageConfig(settings) {
   return {
     enabled: settings.enabled,
     keywords: settings.keywords.map((item) => item.toLowerCase()),
-    hashtags: settings.hashtags.map((item) => item.replace(/^#/, '').toLowerCase()),
-    authors: settings.authors.map((item) => item.replace(/^@/, '').toLowerCase()),
+    hashtags: settings.hashtags.map((item) => item.replace(/^#+/, '').toLowerCase()),
+    authors: settings.authors.map((item) => item.replace(/^@+/, '').toLowerCase()),
     notice: i18n.t('Скрыто по фильтру'),
   };
 }
@@ -77,7 +77,7 @@ function pageScript(config) {
     let running = true;
     let timer = null;
     let lastAt = 0;
-    const tried = new WeakSet();
+    const tried = new WeakMap();
 
     const visible = (el) => {
       if (!el || !el.isConnected) return false;
@@ -203,12 +203,14 @@ function pageScript(config) {
       if (now - lastAt < 2500) return;
 
       const item = activeItem();
-      if (!item || tried.has(item)) return;
+      if (!item) return;
+      const sig = (item.innerText || '').trim().slice(0, 200);
+      if (tried.get(item) === sig) return;
       const rule = matches(item);
       if (!rule) return;
 
       lastAt = now;
-      tried.add(item);
+      tried.set(item, sig);
       item.setAttribute('${MARK}', '');
       advance();
       notice(rule);
@@ -237,6 +239,9 @@ function pageScript(config) {
       tick,
       update(configuration) {
         current = { ...current, ...configuration };
+        lastAt = 0;
+        if (!current.enabled) stop();
+        else tick();
       },
     };
     start();

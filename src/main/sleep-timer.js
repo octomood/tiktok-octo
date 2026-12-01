@@ -27,6 +27,7 @@ const MODES = ['off', 'minutes', 'end', 'videos'];
 
 let timer = null;
 let poller = null;
+let polling = false;
 
 function readSettings() {
   const saved = readState().sleep;
@@ -50,7 +51,7 @@ function stopTimers() {
 }
 
 /** Состояние для страничного скрипта: он и гасит звук, и ставит паузу. */
-function updatePage() {
+function updatePage({ preserveHalt = false } = {}) {
   const mode = ctx.sleepTimerMode;
   ctx.sleepPage = {
     endsAt: mode === 'minutes' ? ctx.sleepTimerEnds : 0,
@@ -58,7 +59,7 @@ function updatePage() {
     videosLeft: mode === 'videos' ? Math.max(0, ctx.sleepTimerVideosLeft) : null,
     fade: Boolean(ctx.sleepTimerFade) && mode !== 'off',
   };
-  player.apply();
+  player.apply({ preserveHalt });
 }
 
 function schedule(endsAt) {
@@ -67,7 +68,8 @@ function schedule(endsAt) {
   const left = Math.max(0, Number(endsAt) - Date.now());
   timer = setTimeout(() => {
     timer = null;
-    finish('Таймер сна: воспроизведение остановлено');
+    player.halt();
+    finish('Таймер сна: воспроизведение остановлено', { preserveHalt: true });
   }, left);
   // Таймер сна не должен держать приложение в памяти после закрытия окна.
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -81,33 +83,44 @@ function startPolling() {
 }
 
 async function poll() {
+  if (polling) return;
   const mode = ctx.sleepTimerMode;
   if (mode !== 'end' && mode !== 'videos') return;
 
-  const info = await player.status();
-  if (!info) return;
+  polling = true;
+  try {
+    const info = await player.status();
+    if (!info) return;
 
-  if (mode === 'videos' && Number.isFinite(Number(info.videosLeft))) {
-    const left = Math.max(0, Number(info.videosLeft));
-    if (left !== ctx.sleepTimerVideosLeft) {
-      ctx.sleepTimerVideosLeft = left;
-      save({ videosLeft: left });
-      pushState();
+    if (
+      mode === 'videos' &&
+      info.videosLeft !== null &&
+      info.videosLeft !== undefined &&
+      Number.isFinite(Number(info.videosLeft))
+    ) {
+      const left = Math.max(0, Number(info.videosLeft));
+      if (left !== ctx.sleepTimerVideosLeft) {
+        ctx.sleepTimerVideosLeft = left;
+        save({ videosLeft: left });
+        pushState();
+      }
     }
-  }
 
-  if (info.done) finish('Таймер сна: воспроизведение остановлено');
+    if (info.done) finish('Таймер сна: воспроизведение остановлено', { preserveHalt: true });
+  } finally {
+    polling = false;
+  }
 }
 
 /** Выключить отсчёт, не трогая выбранные пользователем пресеты. */
-function finish(message) {
+function finish(message, { preserveHalt = false } = {}) {
   stopTimers();
   ctx.sleepTimerMode = 'off';
   ctx.sleepTimerEnds = 0;
   ctx.sleepTimerMinutes = 0;
   ctx.sleepTimerVideosLeft = 0;
   save({ mode: 'off', endsAt: 0, minutes: 0, videosLeft: 0 });
-  updatePage();
+  updatePage({ preserveHalt });
   if (message) toast(message);
   pushState();
 }

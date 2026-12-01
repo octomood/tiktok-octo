@@ -62,6 +62,7 @@ test('менеджер загрузок: отдельное окно, списо
 
     await expect(manager.locator('.manager-title')).toHaveText('Менеджер загрузок');
     await expect(manager.locator('#managerEmpty')).toBeVisible();
+    await expect(manager.locator('#managerList')).not.toHaveAttribute('aria-live', /.+/);
 
     // Загрузка с локального сервера — менеджер получает её из main.
     await site.evaluate(() => {
@@ -83,6 +84,8 @@ test('менеджер загрузок: отдельное окно, списо
     await expect(manager.locator('.manager-row')).toHaveCount(1, { timeout: 8000 });
     await expect(manager.locator('.manager-name')).toContainText('Manager clip');
     await expect(manager.locator('.manager-status')).toHaveText('готово');
+    await expect(manager.locator('.manager-bar')).toHaveAttribute('role', 'progressbar');
+    await expect(manager.locator('.manager-bar')).toHaveAttribute('aria-valuenow', '100');
 
     await manager.locator('#btnClose').click();
     await expect

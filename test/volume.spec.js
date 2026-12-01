@@ -115,6 +115,83 @@ test('громкость применяется к следующему роли
     await page.locator('[data-cat-head="playback"]').click();
     await expect(page.locator('#volumeRange')).toHaveValue('40');
     await expect(page.locator('#volumeValue')).toHaveText('40 %');
+
+    // Реальный клик по ползунку меняет громкость и у DOM <audio>, и у detached Audio(), Shadow DOM и iframe.
+    await site.evaluate(() => {
+      const audio = document.createElement('audio');
+      audio.id = 'dom-audio';
+      document.body.append(audio);
+
+      const detached = new window.Audio();
+      window.__detachedAudio = detached;
+      detached.play().catch(() => {});
+
+      const host = document.createElement('div');
+      const shadow = host.attachShadow({ mode: 'open' });
+      const shadowVideo = document.createElement('video');
+      shadow.append(shadowVideo);
+      document.body.append(host);
+      window.__shadowVideo = shadowVideo;
+
+      const iframe = document.createElement('iframe');
+      iframe.src = 'about:blank';
+      document.body.append(iframe);
+      const frameDoc = iframe.contentDocument;
+      const frameVideo = frameDoc.createElement('video');
+      frameDoc.body.append(frameVideo);
+      window.__frameVideo = frameVideo;
+    });
+
+    const box = await page.locator('#volumeRange').boundingBox();
+    expect(box).toBeTruthy();
+    // 20 % от шкалы 0…200 % — левее центра; проверяем реальное нажатие мышью.
+    await page.mouse.click(box.x + box.width * 0.1, box.y + box.height / 2);
+
+    await expect
+      .poll(() => site.evaluate(() => document.getElementById('dom-audio').volume))
+      .toBeLessThan(0.35);
+    await expect.poll(() => site.evaluate(() => window.__detachedAudio.volume)).toBeLessThan(0.35);
+    await expect.poll(() => site.evaluate(() => window.__shadowVideo.volume)).toBeLessThan(0.35);
+    await expect.poll(() => site.evaluate(() => window.__frameVideo.volume)).toBeLessThan(0.35);
+
+    // Видео без источника при громкости > 100 % не должно заранее захватываться в AudioContext.
+    await page.evaluate(() => window.octo.cmd('playerVolume', 1.6));
+    const emptyGraphState = await site.evaluate(() => {
+      let created = 0;
+      window.AudioContext = class {
+        constructor() {
+          created += 1;
+        }
+      };
+      const emptyVideo = document.createElement('video');
+      document.body.append(emptyVideo);
+      emptyVideo.dispatchEvent(new window.Event('play', { bubbles: true }));
+      return { created, blocked: window.__octoPlayer.status().blocked };
+    });
+    expect(emptyGraphState.created).toBe(0);
+
+    // Смена скорости при startMuted не глушит уже размученное пользователем видео.
+    await page.evaluate(() => window.octo.cmd('playerToggle', 'startMuted'));
+    await site.evaluate(() => {
+      const video = document.createElement('video');
+      video.id = 'unmuted-seen';
+      video.style.cssText = 'width: 320px; height: 568px;';
+      document.body.append(video);
+      video.dispatchEvent(new window.Event('play', { bubbles: true }));
+      video.muted = false;
+    });
+    await expect
+      .poll(() => site.evaluate(() => document.getElementById('unmuted-seen').muted))
+      .toBe(false);
+    await page.evaluate(() => window.octo.cmd('playerSpeed', 1.25));
+    await expect
+      .poll(() =>
+        site.evaluate(
+          () => window.__octoPlayer && document.getElementById('unmuted-seen').playbackRate,
+        ),
+      )
+      .toBe(1.25);
+    expect(await site.evaluate(() => document.getElementById('unmuted-seen').muted)).toBe(false);
   } finally {
     if (app) await app.close();
     fs.rmSync(userData, { recursive: true, force: true });

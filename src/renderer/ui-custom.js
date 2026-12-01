@@ -10,6 +10,7 @@
 
   const $ = (id) => document.getElementById(id);
   const tr = core.tr;
+  const trLabel = (text) => (core.translateLabel ? core.translateLabel(text) : tr(text));
 
   const TOPBAR_BUILTIN_ITEMS = [
     { id: 'brand', label: 'Логотип' },
@@ -190,6 +191,7 @@
       el.dataset.uiPageId = 'titlebar';
       const defaultTip = btn.tooltip || btn.label || actionDisplayName(btn, appState);
       el.dataset.customBtnLabel = btn.label || defaultTip;
+      if (btn.tooltip || btn.label) el.setAttribute('data-octo-custom-tooltip', '1');
       el.title = defaultTip;
       el.setAttribute('aria-label', defaultTip);
 
@@ -371,10 +373,49 @@
     };
   }
 
-  function sendPatch(patch) {
-    const nextLocal = { ...(currentMap[selectedId] || {}), ...patch };
-    currentMap = { ...currentMap, [selectedId]: nextLocal };
-    window.octo?.cmd('uiCustomSet', { id: selectedId, patch });
+  let labelTimer = null;
+  let tipTimer = null;
+  let emojiTimer = null;
+
+  function cancelPendingInputTimers() {
+    clearTimeout(labelTimer);
+    clearTimeout(tipTimer);
+    clearTimeout(emojiTimer);
+    labelTimer = null;
+    tipTimer = null;
+    emojiTimer = null;
+  }
+
+  function sendPatch(patch, targetId = selectedId) {
+    if (!targetId) return;
+    const nextLocal = { ...(currentMap[targetId] || {}), ...patch };
+    currentMap = { ...currentMap, [targetId]: nextLocal };
+    window.octo?.cmd('uiCustomSet', { id: targetId, patch });
+  }
+
+  let colorProbeCtx = null;
+
+  function cssColorToHex(raw) {
+    const direct = normalizeHexInput(raw);
+    if (direct) return direct;
+    if (typeof raw !== 'string' || !raw.trim()) return '';
+    if (!colorProbeCtx) {
+      const c = document.createElement('canvas');
+      c.width = 1;
+      c.height = 1;
+      colorProbeCtx = c.getContext('2d', { willReadFrequently: true });
+    }
+    if (!colorProbeCtx) return '';
+    colorProbeCtx.clearRect(0, 0, 1, 1);
+    colorProbeCtx.fillStyle = '#000000';
+    colorProbeCtx.fillStyle = raw.trim();
+    const normalized = colorProbeCtx.fillStyle;
+    const hex = normalizeHexInput(normalized);
+    if (hex) return hex;
+    colorProbeCtx.fillRect(0, 0, 1, 1);
+    const data = colorProbeCtx.getImageData(0, 0, 1, 1).data;
+    const hexByte = (n) => n.toString(16).padStart(2, '0');
+    return `#${hexByte(data[0])}${hexByte(data[1])}${hexByte(data[2])}`;
   }
 
   function normalizeHexInput(raw) {
@@ -464,21 +505,27 @@
   function readThemeDefaults() {
     const cs = getComputedStyle(document.documentElement);
     activeColorDefaults = {
-      fg: normalizeHexInput(cs.getPropertyValue('--md-on-surface')) || '#ddd2e0',
-      bg: normalizeHexInput(cs.getPropertyValue('--md-surface-container')) || '#2b263d',
-      border: normalizeHexInput(cs.getPropertyValue('--md-outline')) || '#8c84a9',
+      fg: cssColorToHex(cs.getPropertyValue('--md-on-surface')) || '#ddd2e0',
+      bg: cssColorToHex(cs.getPropertyValue('--md-surface-container')) || '#2b263d',
+      border: cssColorToHex(cs.getPropertyValue('--md-outline')) || '#8c84a9',
     };
   }
 
   function populatePageSelect(refs) {
-    if (!refs.pageSelect || refs.pageSelect.options.length > 0) return;
+    const lang = currentAppState?.language || 'ru';
+    if (!refs.pageSelect) return;
+    if (refs.pageSelect.dataset.lang === lang && refs.pageSelect.options.length > 0) return;
+    refs.pageSelect.dataset.lang = lang;
+    refs.pageSelect.replaceChildren();
     const allOpt = document.createElement('option');
     allOpt.value = 'all';
+    allOpt.dataset.i18nSkip = '1';
     allOpt.textContent = tr('Все страницы');
     refs.pageSelect.append(allOpt);
     for (const page of core.PAGE_LIST) {
       const opt = document.createElement('option');
       opt.value = page.id;
+      opt.dataset.i18nSkip = '1';
       opt.textContent = tr(page.label);
       refs.pageSelect.append(opt);
     }
@@ -487,6 +534,7 @@
 
   function populateComponentSelect(refs) {
     if (!refs.select) return;
+    const lang = currentAppState?.language || 'ru';
     const catalog = core.collectCatalog(false);
     const query = compFilterQuery.trim().toLowerCase();
     const pagesById = new Map(core.PAGE_LIST.map((p) => [p.id, tr(p.label)]));
@@ -494,7 +542,7 @@
     const items = catalog.list.filter((item) => {
       if (selectedPage !== 'all' && item.page !== selectedPage) return false;
       if (query) {
-        const label = tr(item.label).toLowerCase();
+        const label = trLabel(item.label).toLowerCase();
         const pageName = (pagesById.get(item.page) || '').toLowerCase();
         if (
           !label.includes(query) &&
@@ -507,7 +555,7 @@
       return true;
     });
 
-    const sig = `${selectedPage}:${query}:${items.map((i) => i.id).join(',')}`;
+    const sig = `${lang}:${selectedPage}:${query}:${items.map((i) => i.id).join(',')}`;
     if (refs.select.dataset.listSig === sig) return;
     refs.select.dataset.listSig = sig;
     refs.select.replaceChildren();
@@ -527,7 +575,8 @@
       for (const comp of groupItems) {
         const option = document.createElement('option');
         option.value = comp.id;
-        option.textContent = tr(comp.label);
+        option.dataset.i18nSkip = '1';
+        option.textContent = trLabel(comp.label);
         optgroup.append(option);
       }
       refs.select.append(optgroup);
@@ -550,8 +599,8 @@
           btn.type = 'button';
           btn.className = 'comp-icon-btn';
           btn.dataset[attr] = preset.id;
-          btn.title = tr(preset.label);
-          btn.setAttribute('aria-label', tr(preset.label));
+          btn.title = preset.label;
+          btn.setAttribute('aria-label', preset.label);
           const svg = core.buildSvgIcon(preset.id);
           if (svg) btn.append(svg);
           return btn;
@@ -582,8 +631,9 @@
 
   function populateTopbarActions(refs, appState) {
     if (!refs.tbAction) return;
+    const lang = appState?.language || 'ru';
     const pluginCmds = Array.isArray(appState?.plugins?.commands) ? appState.plugins.commands : [];
-    const sig = pluginCmds.map((c) => `${c.id}:${c.title}`).join('|');
+    const sig = `${lang}#${pluginCmds.map((c) => `${c.id}:${c.title}`).join('|')}`;
     if (refs.tbAction.dataset.actionSig === sig && refs.tbAction.options.length > 0) return;
     refs.tbAction.dataset.actionSig = sig;
     const prev = refs.tbAction.value;
@@ -595,6 +645,7 @@
       for (const item of group.items) {
         const opt = document.createElement('option');
         opt.value = item.cmd;
+        opt.dataset.i18nSkip = '1';
         opt.textContent = tr(item.label);
         optgroup.append(opt);
       }
@@ -607,6 +658,7 @@
       for (const cmd of pluginCmds) {
         const opt = document.createElement('option');
         opt.value = cmd.id;
+        opt.dataset.i18nSkip = '1';
         opt.textContent = `${cmd.title} · ${cmd.pluginName}`;
         optgroup.append(opt);
       }
@@ -676,81 +728,91 @@
 
   function renderTopbarManager(refs) {
     if (refs.tbBuiltinChips) {
-      refs.tbBuiltinChips.replaceChildren(
-        ...TOPBAR_BUILTIN_ITEMS.map((item) => {
-          const isHidden = currentMap[item.id]?.hidden === true;
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `tb-builtin-chip${isHidden ? ' is-off' : ' is-on'}`;
-          btn.dataset.tbToggleBuiltin = item.id;
-          btn.setAttribute('aria-pressed', String(!isHidden));
-          btn.textContent = tr(item.label);
-          return btn;
-        }),
-      );
+      const builtinSig = `${currentAppState?.language || 'ru'}#${TOPBAR_BUILTIN_ITEMS.map((item) =>
+        currentMap[item.id]?.hidden === true ? '0' : '1',
+      ).join('')}`;
+      if (refs.tbBuiltinChips.dataset.tbBuiltinSig !== builtinSig) {
+        refs.tbBuiltinChips.dataset.tbBuiltinSig = builtinSig;
+        refs.tbBuiltinChips.replaceChildren(
+          ...TOPBAR_BUILTIN_ITEMS.map((item) => {
+            const isHidden = currentMap[item.id]?.hidden === true;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `tb-builtin-chip${isHidden ? ' is-off' : ' is-on'}`;
+            btn.dataset.tbToggleBuiltin = item.id;
+            btn.setAttribute('aria-pressed', String(!isHidden));
+            btn.textContent = tr(item.label);
+            return btn;
+          }),
+        );
+      }
     }
 
     if (refs.tbCustomList) {
-      refs.tbCustomList.replaceChildren(
-        ...currentTopbarButtons.map((btn, index) => {
-          const row = document.createElement('div');
-          row.className = 'tb-custom-row';
-          row.dataset.tbRowId = btn.id;
+      const customSig = `${currentAppState?.language || 'ru'}#${currentTopbarButtons.length}#${topbarButtonSignature(currentTopbarButtons, currentAppState)}`;
+      if (refs.tbCustomList.dataset.tbCustomSig !== customSig) {
+        refs.tbCustomList.dataset.tbCustomSig = customSig;
+        refs.tbCustomList.replaceChildren(
+          ...currentTopbarButtons.map((btn, index) => {
+            const row = document.createElement('div');
+            row.className = 'tb-custom-row';
+            row.dataset.tbRowId = btn.id;
 
-          const iconWrap = document.createElement('span');
-          iconWrap.className = 'tb-custom-ico';
-          if (btn.iconType === 'preset') {
-            const svg = core.buildSvgIcon(btn.iconValue || 'sparkle');
-            if (svg) iconWrap.append(svg);
-          } else if (btn.iconType === 'emoji') {
-            iconWrap.textContent = btn.iconValue || '✨';
-          } else if (btn.iconType === 'file' && btn.iconDataUrl) {
-            const img = document.createElement('img');
-            img.src = btn.iconDataUrl;
-            img.alt = '';
-            iconWrap.append(img);
-          } else {
-            iconWrap.textContent = '•';
-          }
+            const iconWrap = document.createElement('span');
+            iconWrap.className = 'tb-custom-ico';
+            if (btn.iconType === 'preset') {
+              const svg = core.buildSvgIcon(btn.iconValue || 'sparkle');
+              if (svg) iconWrap.append(svg);
+            } else if (btn.iconType === 'emoji') {
+              iconWrap.textContent = btn.iconValue || '✨';
+            } else if (btn.iconType === 'file' && btn.iconDataUrl) {
+              const img = document.createElement('img');
+              img.src = btn.iconDataUrl;
+              img.alt = '';
+              iconWrap.append(img);
+            } else {
+              iconWrap.textContent = '•';
+            }
 
-          const info = document.createElement('div');
-          info.className = 'tb-custom-info';
-          const title = document.createElement('span');
-          title.className = 'tb-custom-title';
-          title.textContent = btn.label || btn.tooltip || actionDisplayName(btn, currentAppState);
-          const sub = document.createElement('span');
-          sub.className = 'tb-custom-sub';
-          sub.textContent = actionDisplayName(btn, currentAppState);
-          info.append(title, sub);
+            const info = document.createElement('div');
+            info.className = 'tb-custom-info';
+            const title = document.createElement('span');
+            title.className = 'tb-custom-title';
+            title.textContent = btn.label || btn.tooltip || actionDisplayName(btn, currentAppState);
+            const sub = document.createElement('span');
+            sub.className = 'tb-custom-sub';
+            sub.textContent = actionDisplayName(btn, currentAppState);
+            info.append(title, sub);
 
-          const actions = document.createElement('div');
-          actions.className = 'tb-custom-actions';
+            const actions = document.createElement('div');
+            actions.className = 'tb-custom-actions';
 
-          const mkBtn = (text, act, titleText, disabled = false) => {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = 'tb-mini-btn';
-            b.dataset.tbAct = act;
-            b.dataset.tbId = btn.id;
-            b.title = tr(titleText);
-            b.setAttribute('aria-label', tr(titleText));
-            b.textContent = text;
-            b.disabled = disabled;
-            return b;
-          };
+            const mkBtn = (text, act, titleText, disabled = false) => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'tb-mini-btn';
+              b.dataset.tbAct = act;
+              b.dataset.tbId = btn.id;
+              b.title = tr(titleText);
+              b.setAttribute('aria-label', tr(titleText));
+              b.textContent = text;
+              b.disabled = disabled;
+              return b;
+            };
 
-          actions.append(
-            mkBtn('↑', 'up', 'Выше', index === 0),
-            mkBtn('↓', 'down', 'Ниже', index === currentTopbarButtons.length - 1),
-            mkBtn('✎', 'edit', 'Изменить'),
-            mkBtn('🎨', 'style', 'Оформление'),
-            mkBtn('✕', 'remove', 'Удалить'),
-          );
+            actions.append(
+              mkBtn('↑', 'up', 'Выше', index === 0),
+              mkBtn('↓', 'down', 'Ниже', index === currentTopbarButtons.length - 1),
+              mkBtn('✎', 'edit', 'Изменить'),
+              mkBtn('🎨', 'style', 'Оформление'),
+              mkBtn('✕', 'remove', 'Удалить'),
+            );
 
-          row.append(iconWrap, info, actions);
-          return row;
-        }),
-      );
+            row.append(iconWrap, info, actions);
+            return row;
+          }),
+        );
+      }
     }
 
     if (refs.tbCustomEmpty) refs.tbCustomEmpty.hidden = currentTopbarButtons.length > 0;
@@ -783,8 +845,9 @@
     const catalog = core.collectCatalog(false);
     const meta = catalog.byId.get(compId);
     const pageTitle = core.PAGE_LIST.find((p) => p.id === pageId)?.label || pageId;
-    const text = meta ? `${tr(pageTitle)} → ${tr(meta.label)}` : compId;
+    const text = meta ? `${tr(pageTitle)} → ${trLabel(meta.label)}` : compId;
     refs.pickerTag.textContent = text;
+    refs.pickerTag.classList.toggle('is-below', rect.top < 32);
     if (refs.pickerStatus) refs.pickerStatus.textContent = text;
   }
 
@@ -826,6 +889,7 @@
     const pageId = target.dataset.uiPageId || 'all';
     stopPicker(true);
     if (compId) {
+      cancelPendingInputTimers();
       selectedPage = pageId;
       selectedId = compId;
       compFilterQuery = '';
@@ -928,6 +992,7 @@
         if (editingTopbarId === id) resetTopbarDraft(refs);
         window.octo?.cmd('topbarButtonRemove', id);
       } else if (act === 'style') {
+        cancelPendingInputTimers();
         selectedPage = 'titlebar';
         selectedId = `customBtn:${id}`;
         if (refs.pageSelect) refs.pageSelect.value = 'titlebar';
@@ -1062,6 +1127,7 @@
 
     // --- Основной редактор выбранного элемента ---
     refs.select.addEventListener('change', () => {
+      cancelPendingInputTimers();
       selectedId = refs.select.value;
       pendingIconType = '';
       pendingFontPreset = '';
@@ -1077,33 +1143,38 @@
         selectedPage = meta.page;
         if (refs.pageSelect) refs.pageSelect.value = selectedPage;
       }
+      cancelPendingInputTimers();
       selectedId = targetId;
       pendingIconType = '';
       pendingFontPreset = '';
       renderEditor(currentMap, currentTopbarButtons, currentAppState);
     });
 
-    let labelTimer = null;
-    const pushLabel = () => {
+    const pushLabel = (targetId = selectedId, value = refs.labelInput.value) => {
       clearTimeout(labelTimer);
-      sendPatch({ label: refs.labelInput.value });
+      labelTimer = null;
+      sendPatch({ label: value }, targetId);
     };
     refs.labelInput?.addEventListener('input', () => {
       clearTimeout(labelTimer);
-      labelTimer = setTimeout(pushLabel, 140);
+      const targetId = selectedId;
+      const value = refs.labelInput.value;
+      labelTimer = setTimeout(() => pushLabel(targetId, value), 140);
     });
-    refs.labelInput?.addEventListener('change', pushLabel);
+    refs.labelInput?.addEventListener('change', () => pushLabel());
 
-    let tipTimer = null;
-    const pushTooltip = () => {
+    const pushTooltip = (targetId = selectedId, value = refs.tooltipInput.value) => {
       clearTimeout(tipTimer);
-      sendPatch({ tooltip: refs.tooltipInput.value });
+      tipTimer = null;
+      sendPatch({ tooltip: value }, targetId);
     };
     refs.tooltipInput?.addEventListener('input', () => {
       clearTimeout(tipTimer);
-      tipTimer = setTimeout(pushTooltip, 140);
+      const targetId = selectedId;
+      const value = refs.tooltipInput.value;
+      tipTimer = setTimeout(() => pushTooltip(targetId, value), 140);
     });
-    refs.tooltipInput?.addEventListener('change', pushTooltip);
+    refs.tooltipInput?.addEventListener('change', () => pushTooltip());
 
     refs.hiddenRow?.addEventListener('click', () => {
       const next = !(currentMap[selectedId]?.hidden === true);
@@ -1143,13 +1214,14 @@
       sendPatch({ iconType: 'preset', iconValue: btn.dataset.iconPreset });
     });
 
-    let emojiTimer = null;
     refs.iconEmojiInput?.addEventListener('input', () => {
       clearTimeout(emojiTimer);
+      const targetId = selectedId;
+      const val = refs.iconEmojiInput.value.trim();
       emojiTimer = setTimeout(() => {
-        const val = refs.iconEmojiInput.value.trim();
+        emojiTimer = null;
         if (val) pendingIconType = '';
-        sendPatch({ iconType: val ? 'emoji' : 'default', iconValue: val });
+        sendPatch({ iconType: val ? 'emoji' : 'default', iconValue: val }, targetId);
       }, 120);
     });
 
@@ -1207,6 +1279,25 @@
       if (!tab) return;
       activeCompColorRole = tab.dataset.compColorRole;
       renderEditor(currentMap, currentTopbarButtons, currentAppState);
+    });
+    refs.colorRoleTabs?.addEventListener('keydown', (event) => {
+      const tabs = [...refs.colorRoleTabs.querySelectorAll('[data-comp-color-role]')];
+      if (!tabs.length) return;
+      const cur = Math.max(0, tabs.indexOf(document.activeElement));
+      const isRtl = document.documentElement.dir === 'rtl';
+      let next = cur;
+      if (event.key === 'ArrowRight') next += isRtl ? -1 : 1;
+      else if (event.key === 'ArrowLeft') next += isRtl ? 1 : -1;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabs.length - 1;
+      else return;
+      event.preventDefault();
+      const idx = (next + tabs.length) % tabs.length;
+      const target = tabs[idx];
+      if (!target) return;
+      activeCompColorRole = target.dataset.compColorRole;
+      renderEditor(currentMap, currentTopbarButtons, currentAppState);
+      target.focus();
     });
 
     const pushHslColor = () => {
@@ -1324,12 +1415,14 @@
     });
 
     refs.resetBtn?.addEventListener('click', () => {
+      cancelPendingInputTimers();
       pendingIconType = '';
       pendingFontPreset = '';
       window.octo?.cmd('uiCustomReset', selectedId);
     });
 
     refs.resetAllBtn?.addEventListener('click', () => {
+      cancelPendingInputTimers();
       pendingIconType = '';
       pendingFontPreset = '';
       window.octo?.cmd('uiCustomReset', 'all');
@@ -1391,6 +1484,7 @@
     if (!refs.select) return;
 
     readThemeDefaults();
+    populatePageSelect(refs);
     populateTopbarActions(refs, currentAppState);
     renderTopbarManager(refs);
     populateComponentSelect(refs);
@@ -1412,17 +1506,24 @@
     if (refs.chips) {
       const modifiedIds = Object.keys(currentMap);
       refs.chips.hidden = modifiedIds.length === 0;
-      refs.chips.replaceChildren(
-        ...modifiedIds.map((id) => {
-          const itemMeta = catalog.byId.get(id);
-          const chip = document.createElement('button');
-          chip.type = 'button';
-          chip.className = `comp-chip${id === selectedId ? ' is-active' : ''}`;
-          chip.dataset.compChip = id;
-          chip.textContent = tr(itemMeta ? itemMeta.label : id);
-          return chip;
-        }),
-      );
+      const chipsSig = `${currentAppState?.language || 'ru'}#${selectedId}#${modifiedIds
+        .map((id) => `${id}:${catalog.byId.get(id)?.label || ''}`)
+        .join('|')}`;
+      if (refs.chips.dataset.chipsSig !== chipsSig) {
+        refs.chips.dataset.chipsSig = chipsSig;
+        refs.chips.replaceChildren(
+          ...modifiedIds.map((id) => {
+            const itemMeta = catalog.byId.get(id);
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = `comp-chip${id === selectedId ? ' is-active' : ''}`;
+            chip.dataset.compChip = id;
+            chip.dataset.i18nSkip = '1';
+            chip.textContent = trLabel(itemMeta ? itemMeta.label : id);
+            return chip;
+          }),
+        );
+      }
     }
 
     renderPreview(refs, meta, cfg);
@@ -1499,6 +1600,7 @@
         const active = tab.dataset.compColorRole === activeCompColorRole;
         tab.classList.toggle('is-active', active);
         tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
       }
     }
 
@@ -1526,19 +1628,27 @@
 
     if (refs.colorSwatches) {
       const cs = getComputedStyle(document.documentElement);
-      refs.colorSwatches.replaceChildren(
-        ...THEME_SWATCH_TOKENS.map((item) => {
-          const hex = item.hex || normalizeHexInput(cs.getPropertyValue(item.varName)) || '#8c84a9';
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `color-swatch-dot${hex === cfg[activeCompColorRole] ? ' is-selected' : ''}`;
-          btn.dataset.swatchHex = hex;
-          btn.title = `${tr(item.label)} (${hex})`;
-          btn.setAttribute('aria-label', `${tr(item.label)} ${hex}`);
-          btn.style.backgroundColor = hex;
-          return btn;
-        }),
-      );
+      const swatchEntries = THEME_SWATCH_TOKENS.map((item) => ({
+        item,
+        hex: item.hex || cssColorToHex(cs.getPropertyValue(item.varName)) || '#8c84a9',
+      }));
+      const activeRoleHex = cfg[activeCompColorRole] || '';
+      const swatchSig = `${currentAppState?.language || 'ru'}#${activeRoleHex}#${swatchEntries.map((e) => e.hex).join(',')}`;
+      if (refs.colorSwatches.dataset.swatchSig !== swatchSig) {
+        refs.colorSwatches.dataset.swatchSig = swatchSig;
+        refs.colorSwatches.replaceChildren(
+          ...swatchEntries.map(({ item, hex }) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `color-swatch-dot${hex === activeRoleHex ? ' is-selected' : ''}`;
+            btn.dataset.swatchHex = hex;
+            btn.title = `${tr(item.label)} (${hex})`;
+            btn.setAttribute('aria-label', `${tr(item.label)} ${hex}`);
+            btn.style.backgroundColor = hex;
+            return btn;
+          }),
+        );
+      }
     }
 
     if (cfg.fontPreset && cfg.fontPreset === pendingFontPreset) pendingFontPreset = '';

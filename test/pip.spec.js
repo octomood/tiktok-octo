@@ -206,6 +206,24 @@ test('PiP: автолистание, переключение и адаптив�
       await expect.poll(async () => (await mainBounds(app)).height).toBe(before.height);
     }
 
+    // Выход из PiP при увеличенном масштабе интерфейса восстанавливает масштабированную высоту полосы.
+    await page.evaluate(() => window.octo.cmd('uiScale', 1.25));
+    await expect.poll(() => page.evaluate(() => Math.round(44 * 1.25))).toBe(55);
+    await page.evaluate(() => window.octo.cmd('pip'));
+    await expect(page.locator('#pipbar')).toBeVisible();
+    await page.evaluate(() => window.octo.cmd('pipClose'));
+    await expect(page.locator('#pipbar')).toBeHidden();
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows().find((item) =>
+            item.webContents.getURL().startsWith('file://'),
+          );
+          return win?.contentView?.children?.[0]?.getBounds?.().y || 0;
+        }),
+      )
+      .toBeGreaterThanOrEqual(55);
+
     // Настройки PiP доступны и в панели функций.
     await page.click('#btnPanel');
     await page.locator('[data-cat-head="playback"]').click();

@@ -10,6 +10,36 @@
  */
 (() => {
   const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
+  const liveProgressBars = new Set();
+  let themeObserver = null;
+
+  function ensureThemeObserver() {
+    if (
+      themeObserver ||
+      typeof window.MutationObserver !== 'function' ||
+      !document.documentElement
+    ) {
+      return;
+    }
+    themeObserver = new window.MutationObserver(() => {
+      for (const entry of liveProgressBars) {
+        if (isElementVisible(entry.host, entry.allowZeroOpacity())) {
+          entry.schedule();
+        }
+      }
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: [
+        'data-theme',
+        'data-palette',
+        'data-amoled',
+        'data-rainbow',
+        'style',
+        'dir',
+      ],
+    });
+  }
 
   const clamp01 = (value) => Math.min(1, Math.max(0, Number(value) || 0));
 
@@ -36,12 +66,12 @@
     return { active, track };
   }
 
-  function isElementVisible(host) {
+  function isElementVisible(host, allowZeroOpacity = false) {
     if (!host || !host.isConnected || host.hidden) return false;
     if (host.closest('[hidden]')) return false;
     const style = getComputedStyle(host);
     if (style.display === 'none' || style.visibility === 'hidden') return false;
-    if (parseFloat(style.opacity) === 0) return false;
+    if (!allowZeroOpacity && parseFloat(style.opacity) === 0) return false;
     return host.getClientRects().length > 0;
   }
 
@@ -153,13 +183,14 @@
       const dt = Math.min(0.05, Math.max(0, (now - state.lastTime) / 1000));
       state.lastTime = now;
 
-      const visible = isElementVisible(host);
+      const visible = isElementVisible(host, state.active);
       if (!visible) return;
 
       const frame = syncCanvasSize(canvas, host);
       if (!frame) return;
 
       const { ctx, width, height } = frame;
+      const isRtl = getComputedStyle(host).direction === 'rtl';
       const { active: activeColor, track: trackColor } = readThemeColors(host);
       const reduced = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
 
@@ -200,6 +231,12 @@
       ctx.lineWidth = strokeW;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+
+      if (isRtl) {
+        ctx.save();
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+      }
 
       if (state.mode === 'indeterminate') {
         const cycleDuration = 1850;
@@ -261,6 +298,8 @@
         }
       }
 
+      if (isRtl) ctx.restore();
+
       const needsMoreFrames =
         !reduced &&
         (state.active ||
@@ -283,6 +322,10 @@
 
     const onMediaChange = () => schedule();
     reducedMotionQuery?.addEventListener?.('change', onMediaChange);
+
+    ensureThemeObserver();
+    const themeEntry = { host, schedule, allowZeroOpacity: () => state.active };
+    liveProgressBars.add(themeEntry);
 
     const api = {
       set(patch = {}) {
@@ -310,6 +353,7 @@
         if (state.rafId) window.cancelAnimationFrame(state.rafId);
         observer.disconnect();
         reducedMotionQuery?.removeEventListener?.('change', onMediaChange);
+        liveProgressBars.delete(themeEntry);
         canvas.remove();
         delete host.__octoProgress;
       },
@@ -342,7 +386,7 @@
     const draw = (now) => {
       state.rafId = 0;
       if (state.destroyed) return;
-      if (!isElementVisible(host)) return;
+      if (!isElementVisible(host, true)) return;
 
       const frame = syncCanvasSize(canvas, host);
       if (!frame) return;
@@ -402,6 +446,10 @@
     const onMediaChange = () => schedule();
     reducedMotionQuery?.addEventListener?.('change', onMediaChange);
 
+    ensureThemeObserver();
+    const themeEntry = { host, schedule, allowZeroOpacity: () => true };
+    liveProgressBars.add(themeEntry);
+
     const api = {
       refresh: schedule,
       destroy() {
@@ -409,6 +457,7 @@
         if (state.rafId) window.cancelAnimationFrame(state.rafId);
         observer.disconnect();
         reducedMotionQuery?.removeEventListener?.('change', onMediaChange);
+        liveProgressBars.delete(themeEntry);
         canvas.remove();
         delete host.__octoCircularProgress;
       },

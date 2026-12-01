@@ -78,7 +78,7 @@ function normalizeBadgeEntry(raw, roles) {
   if (typeof spec !== 'object') return null;
 
   const roleKey = typeof spec.role === 'string' ? spec.role.trim() : '';
-  const role = roleKey && roles[roleKey] ? roles[roleKey] : {};
+  const role = roleKey && Object.hasOwn(roles, roleKey) ? roles[roleKey] : {};
 
   const icon = resolveIconId(spec.icon || role.icon || '01_code_brackets');
   const title = String(spec.title || role.title || 'Участник TikTok Octo')
@@ -156,10 +156,17 @@ function readDiskCache() {
 function writeDiskCache(data, etag) {
   const file = cacheFilePath();
   if (!file) return;
+  const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ etag: etag || '', data }), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify({ etag: etag || '', data }), 'utf8');
+    fs.renameSync(tmp, file);
   } catch {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* временный файл мог не создаться */
+    }
     /* запись кэша не критична */
   }
 }
@@ -220,8 +227,30 @@ async function syncFromRemote() {
     if (response.status === 304) return false;
     if (!response.ok) return false;
 
-    const text = await response.text();
-    if (Buffer.byteLength(text, 'utf8') > MAX_REMOTE_BYTES) return false;
+    const contentLength = Number(response.headers.get('content-length'));
+    if (Number.isFinite(contentLength) && contentLength > MAX_REMOTE_BYTES) return false;
+
+    let text = '';
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_REMOTE_BYTES) {
+          reader.cancel().catch(() => {});
+          return false;
+        }
+        chunks.push(Buffer.from(value));
+      }
+      text = Buffer.concat(chunks, total).toString('utf8');
+    } else {
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length > MAX_REMOTE_BYTES) return false;
+      text = buffer.toString('utf8');
+    }
 
     const json = JSON.parse(text);
     const normalized = normalizeConfig(json);
@@ -818,7 +847,9 @@ function badgesScript() {
   const lookupBadges = (handle) => {
     const h = normHandle(handle);
     if (!h) return null;
-    return currentData.users[h] || null;
+    return Object.prototype.hasOwnProperty.call(currentData.users, h)
+      ? currentData.users[h]
+      : null;
   };
 
   const handleFromHref = (href) => {
@@ -883,6 +914,9 @@ function badgesScript() {
   };
 
   const scan = () => {
+    if (!currentData || !currentData.users || Object.keys(currentData.users).length === 0) {
+      return;
+    }
     const subtitle = document.querySelector('[data-e2e="user-subtitle"]');
     if (subtitle && !isNavOrHiddenHost(subtitle)) {
       const h = normHandle(subtitle.textContent) || handleFromHref(location.pathname);
@@ -905,23 +939,24 @@ function badgesScript() {
     candidates.forEach((el) => {
       if (el.hasAttribute(MARK) && el.querySelector('.' + CLS)) return;
       if (isNavOrHiddenHost(el)) return;
-      if (el.closest('[' + MARK + ']') && el.closest('[' + MARK + ']') !== el) return;
+      const markedAncestor = el.closest('[' + MARK + ']');
+      if (markedAncestor && markedAncestor !== el) return;
       const text = (el.textContent || '').trim();
       if (!text || text.length > 64) return;
       if (el.querySelector('img, video, canvas') && !el.querySelector('span, p, h3, h4')) return;
 
       const explicit = normHandle(el.getAttribute('data-octo-user-handle'));
       const fromHref = el.tagName === 'A' ? handleFromHref(el.getAttribute('href')) : '';
-      const fromParentLink = !fromHref && el.closest('a[href*="/@"]')
-        ? handleFromHref(el.closest('a[href*="/@"]').getAttribute('href'))
-        : '';
+      const parentLink = !fromHref ? el.closest('a[href*="/@"]') : null;
+      const fromParentLink = parentLink ? handleFromHref(parentLink.getAttribute('href')) : '';
       const fromText =
         !explicit && !fromHref && !fromParentLink ? normHandle(text) : '';
       const handle = explicit || fromHref || fromParentLink || fromText;
       if (!handle || !lookupBadges(handle)) return;
 
       const host = findInlineHost(el);
-      if (host.closest('[' + MARK + ']') && host.closest('[' + MARK + ']') !== host) return;
+      const hostMarked = host.closest('[' + MARK + ']');
+      if (hostMarked && hostMarked !== host) return;
       attachBadges(host, handle, 'sm');
     });
   };
@@ -988,6 +1023,7 @@ function badgesScript() {
     scan,
     update(nextData) {
       currentData = nextData;
+      document.querySelectorAll('.' + CLS).forEach((el) => el.remove());
       document.querySelectorAll('[' + MARK + ']').forEach((el) => el.removeAttribute(MARK));
       scan();
     },

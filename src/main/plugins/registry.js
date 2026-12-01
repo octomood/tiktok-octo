@@ -140,7 +140,7 @@ function normalizePlugin(raw) {
     latest,
     // Необязательный счётчик установок: каталог может его не присылать.
     installs: Math.max(0, Math.round(Number(raw.installs) || 0)),
-    verified: latest.signature ? verifySignature(latest) === 'verified' : false,
+    verified: latest.signature ? verifySignature({ id, ...latest }) === 'verified' : false,
   };
 }
 

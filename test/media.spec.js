@@ -483,6 +483,41 @@ test('скорость не переписывается без необходи
     expect(result.unchanged).toBe(0);
     expect(result.afterChange).toBe(1);
     expect(result.final).toBe(1);
+
+    // Встроенное ускорение на сайте (0.75x–2.0x / удержание 2x) не должно
+    // сбрасываться при скорости 1× по умолчанию или выключенном закреплении.
+    const siteSpeedResult = await view.evaluate(async () => {
+      const video = document.createElement('video');
+      document.body.append(video);
+
+      window.__octoPlayer.update({ speed: 1, stickySpeed: true });
+      video.playbackRate = 2;
+      video.dispatchEvent(new window.Event('ratechange', { bubbles: true }));
+      video.dispatchEvent(new window.Event('playing', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      const defaultRateKept = video.playbackRate;
+
+      window.__octoPlayer.update({ speed: 1, forceSpeed: true });
+      const resetRate = video.playbackRate;
+
+      window.__octoPlayer.update({ speed: 1.5, stickySpeed: true });
+      video.playbackRate = 1;
+      video.dispatchEvent(new window.Event('ratechange', { bubbles: true }));
+      const lockedRate = video.playbackRate;
+
+      window.__octoPlayer.update({ speed: 1.5, stickySpeed: false });
+      video.playbackRate = 2;
+      video.dispatchEvent(new window.Event('ratechange', { bubbles: true }));
+      const unlockedRate = video.playbackRate;
+
+      video.remove();
+      return { defaultRateKept, resetRate, lockedRate, unlockedRate };
+    });
+
+    expect(siteSpeedResult.defaultRateKept).toBe(2);
+    expect(siteSpeedResult.resetRate).toBe(1);
+    expect(siteSpeedResult.lockedRate).toBe(1.5);
+    expect(siteSpeedResult.unlockedRate).toBe(2);
   } finally {
     if (app) await app.close();
     fs.rmSync(userData, { recursive: true, force: true });

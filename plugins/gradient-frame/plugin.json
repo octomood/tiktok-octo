@@ -54,27 +54,24 @@
     },
     {
       "key": "color_one",
-      "type": "string",
+      "type": "color",
       "title": "Свой цвет 1",
-      "description": "HEX-цвет для палитры «Свои цвета», например #25F4EE.",
-      "default": "#25F4EE",
-      "maxLength": 9
+      "description": "Первый цвет для палитры «Свои цвета», например #25F4EE.",
+      "default": "#25F4EE"
     },
     {
       "key": "color_two",
-      "type": "string",
+      "type": "color",
       "title": "Свой цвет 2",
-      "description": "Второй HEX-цвет. Неверное значение заменится на стандартное.",
-      "default": "#FE2C55",
-      "maxLength": 9
+      "description": "Второй цвет для палитры «Свои цвета», например #FE2C55.",
+      "default": "#FE2C55"
     },
     {
       "key": "color_three",
-      "type": "string",
+      "type": "color",
       "title": "Свой цвет 3",
-      "description": "Третий HEX-цвет. Неверное значение заменится на стандартное.",
-      "default": "#8A2BE2",
-      "maxLength": 9
+      "description": "Третий цвет для палитры «Свои цвета», например #8A2BE2.",
+      "default": "#8A2BE2"
     },
     {
       "key": "mode",

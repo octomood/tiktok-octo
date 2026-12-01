@@ -502,7 +502,12 @@ function handleCommand(command, payload) {
     logger.warn('cmd', 'ignored (no win/view)', { command });
     return;
   }
-  if (command !== 'uiPickerActive' && command !== 'pipSeek') {
+  if (
+    command !== 'uiPickerActive' &&
+    command !== 'selectMenuOpen' &&
+    command !== 'panelSearchActive' &&
+    command !== 'pipSeek'
+  ) {
     logger.info('cmd', String(command || ''), logger.sanitizeCommandPayload(command, payload));
   }
   const wc = ctx.view.webContents;
@@ -628,7 +633,7 @@ function handleCommand(command, payload) {
         toast(`Шрифт интерфейса: ${installed.uiFont.fileName}`);
       };
 
-      if (typeof payload === 'string' && payload.trim()) {
+      if (process.env.OCTO_E2E === '1' && typeof payload === 'string' && payload.trim()) {
         applyFile(payload);
         break;
       }
@@ -708,7 +713,16 @@ function handleCommand(command, payload) {
       if (Array.isArray(payload)) chat.sendFiles(payload);
       break;
     case 'palette':
-      if (!ctx.htmlFullscreen && !ctx.pipActive && !ctx.barOnly) setPaletteOpen(!ctx.paletteOpen);
+      if (
+        !ctx.htmlFullscreen &&
+        !ctx.pipActive &&
+        !ctx.barOnly &&
+        !ctx.welcome?.open &&
+        !ctx.appDialogOpen &&
+        !ctx.pluginDialogOpen
+      ) {
+        setPaletteOpen(!ctx.paletteOpen);
+      }
       break;
     case 'screenshot':
       captureFrame();
@@ -1214,6 +1228,12 @@ function handleCommand(command, payload) {
     case 'uiPickerActive':
       ctx.uiPickerActive = Boolean(payload);
       return;
+    case 'selectMenuOpen':
+      ctx.selectMenuOpen = Boolean(payload);
+      return;
+    case 'panelSearchActive':
+      ctx.panelSearchActive = Boolean(payload);
+      return;
     case 'uiCustomSet': {
       if (!payload || typeof payload !== 'object') break;
       const current = ctx.uiCustom && typeof ctx.uiCustom === 'object' ? { ...ctx.uiCustom } : {};
@@ -1277,7 +1297,12 @@ function handleCommand(command, payload) {
         pushState();
         toast(`Иконка обновлена: ${res.fileName}`);
       };
-      if (payload && typeof payload.filePath === 'string' && payload.filePath.trim()) {
+      if (
+        process.env.OCTO_E2E === '1' &&
+        payload &&
+        typeof payload.filePath === 'string' &&
+        payload.filePath.trim()
+      ) {
         applyIcon(payload.filePath);
         break;
       }
@@ -1319,7 +1344,12 @@ function handleCommand(command, payload) {
         pushState();
         toast(`Шрифт компонента: ${res.fileName}`);
       };
-      if (payload && typeof payload.filePath === 'string' && payload.filePath.trim()) {
+      if (
+        process.env.OCTO_E2E === '1' &&
+        payload &&
+        typeof payload.filePath === 'string' &&
+        payload.filePath.trim()
+      ) {
         applyCompFont(payload.filePath);
         break;
       }
@@ -1451,7 +1481,12 @@ function handleCommand(command, payload) {
         pushState();
         toast(`Иконка кнопки: ${res.fileName}`);
       };
-      if (payload && typeof payload.filePath === 'string' && payload.filePath.trim()) {
+      if (
+        process.env.OCTO_E2E === '1' &&
+        payload &&
+        typeof payload.filePath === 'string' &&
+        payload.filePath.trim()
+      ) {
         applyBtnIcon(payload.filePath);
         break;
       }

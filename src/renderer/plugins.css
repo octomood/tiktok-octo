@@ -1096,142 +1096,16 @@
   max-width: 240px;
 }
 
-.octo-select-native {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.octo-select-trigger {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
+.octo-select--compact .octo-select-trigger {
   height: 34px;
-  padding: 0 10px 0 12px;
-  border: 1px solid var(--md-outline-variant, #47405e);
+  padding-inline: 12px 10px;
   border-radius: 12px;
-  background: var(--md-surface-container-highest, #3e3854);
-  color: var(--md-on-surface, #ddd2e0);
-  font: inherit;
   font-size: 12.5px;
-  font-weight: 500;
-  text-align: start;
-  cursor: pointer;
 }
 
-.octo-select-trigger:hover {
-  border-color: var(--md-outline, #8c84a9);
-}
-
-.octo-select-trigger.is-open {
-  border-color: var(--md-primary, #8c84a9);
-}
-
-.octo-select-value {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.octo-select-arrow {
-  flex: none;
+.octo-select--compact .octo-select-arrow {
   width: 15px;
   height: 15px;
-  color: var(--md-on-surface-variant, #b8aec8);
-  transition: transform 0.2s ease;
-}
-
-.octo-select-trigger.is-open .octo-select-arrow {
-  transform: rotate(180deg);
-}
-
-.octo-select-menu {
-  position: fixed;
-  z-index: 220;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 6px;
-  overflow-y: auto;
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant, #47405e) 65%, transparent);
-  border-radius: 20px;
-  background: var(--md-surface-container, #2b263d);
-  box-shadow: var(--md-elev-3, 0 16px 40px rgba(0, 0, 0, 0.5));
-}
-
-.octo-select-menu[hidden] {
-  display: none !important;
-}
-
-.octo-select-opt {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  min-height: 34px;
-  padding: 6px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--md-surface-container-low, #211d30);
-  color: var(--md-on-surface-variant, #b8aec8);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  text-align: start;
-  cursor: pointer;
-}
-
-.octo-select-opt:first-child {
-  border-top-left-radius: 14px;
-  border-top-right-radius: 14px;
-}
-
-.octo-select-opt:last-child {
-  border-bottom-left-radius: 14px;
-  border-bottom-right-radius: 14px;
-}
-
-.octo-select-opt:hover:not(:disabled) {
-  background: var(--md-surface-container-high, #3e3854);
-  color: var(--md-on-surface, #ddd2e0);
-}
-
-.octo-select-opt.is-selected {
-  border-radius: 24px;
-  background: var(--md-secondary-container, #564e70);
-  color: var(--md-on-secondary-container, #ddd2e0);
-  font-weight: 600;
-}
-
-.octo-select-opt-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.octo-select-check {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  opacity: 0;
-}
-
-.octo-select-opt.is-selected .octo-select-check {
-  opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

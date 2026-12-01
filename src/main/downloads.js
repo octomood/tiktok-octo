@@ -193,6 +193,7 @@ function autoPath(item, entry, original, source) {
   try {
     fs.mkdirSync(directory, { recursive: true });
     const target = uniquePath(path.join(directory, file));
+    entry.targetPath = target;
     item.setSavePath(target);
     entry.name = path.basename(target);
     return true;
@@ -226,10 +227,8 @@ function handle(item, source) {
   const activeCount = ctx.downloads.filter((candidate) => candidate.state === 'progressing').length;
   const overLimit = activeCount > settings.limit;
 
-  if (settings.auto) {
-    autoPath(item, entry, original, source);
-  }
-  if (!settings.auto) {
+  const autoSaved = settings.auto && autoPath(item, entry, original, source);
+  if (!autoSaved) {
     item.setSaveDialogOptions({
       title: 'Сохранить файл',
       defaultPath: path.join(app.getPath('downloads'), entry.name),
@@ -250,13 +249,15 @@ function handle(item, source) {
   }
 
   let lastPercent = -1;
+  let lastReceived = 0;
   item.on('updated', (_event, state) => {
     if (state !== 'progressing') return;
     const total = item.getTotalBytes();
     const received = item.getReceivedBytes();
     const percent = total > 0 ? Math.round((received / total) * 100) : 0;
-    if (percent === lastPercent) return;
+    if (total > 0 ? percent === lastPercent : received - lastReceived < 65536) return;
     lastPercent = percent;
+    lastReceived = received;
     const patchEntry = { percent, totalBytes: total, receivedBytes: received };
     if (entry.state === 'progressing') patchEntry.state = 'progressing';
     patch(id, patchEntry);
@@ -276,6 +277,10 @@ function handle(item, source) {
       path: item.getSavePath() || '',
       ...(finalState === 'completed' ? { percent: 100 } : {}),
     });
+    items.delete(id);
+    if (finalState !== 'completed' && entry.targetPath && !fs.existsSync(entry.targetPath)) {
+      usedPaths.delete(entry.targetPath);
+    }
 
     const index = queued.indexOf(id);
     if (index !== -1) queued.splice(index, 1);
@@ -306,6 +311,7 @@ function pause(id) {
   try {
     item.pause();
     patch(id, { state: 'paused' });
+    releaseQueue();
   } catch {
     /* загрузка уже завершилась */
   }
@@ -326,15 +332,13 @@ function resume(id) {
 }
 
 function showInFolder(id) {
-  const item = items.get(id);
-  const filePath = item?.getSavePath?.();
+  const filePath = entryOf(id)?.path || items.get(id)?.getSavePath?.();
   if (filePath) shell.showItemInFolder(filePath);
 }
 
 /** Извлечь аудиодорожку из завершённого видео через системный ffmpeg. */
 function extractAudio(id) {
-  const item = items.get(id);
-  const filePath = item?.getSavePath?.();
+  const filePath = entryOf(id)?.path || items.get(id)?.getSavePath?.();
   if (!filePath || !fs.existsSync(filePath)) {
     toast('Файл загрузки не найден на диске');
     return;
@@ -355,6 +359,7 @@ function extractAudio(id) {
         shell.showItemInFolder(outMp3);
         return;
       }
+      if (!fs.existsSync(outMp3)) usedPaths.delete(outMp3);
       if (err.code === 'ENOENT') {
         toast('ffmpeg не найден — установите ffmpeg для извлечения аудио');
         return;
@@ -367,6 +372,7 @@ function extractAudio(id) {
         { timeout: 60_000 },
         (fallbackErr) => {
           if (fallbackErr) {
+            if (!fs.existsSync(outM4a)) usedPaths.delete(outM4a);
             toast('Не удалось извлечь аудио из этого файла');
             return;
           }

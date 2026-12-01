@@ -10,6 +10,7 @@
  */
 
 const STORAGE_KEY = 'shelf';
+const CSS_ID = 'shelf-badge';
 const MAX_ITEMS = 40;
 const DEFAULT_ITEMS = 20;
 const CLEAR_CONFIRM_MS = 5000;
@@ -75,8 +76,13 @@ let items = [];
 let currentUrl = '';
 let maxItems = DEFAULT_ITEMS;
 let badgeEnabled = true;
+let pageIsLoopback = false;
 let cssApplied = false;
 let clearArmedUntil = 0;
+let readyResolve = null;
+const readyPromise = new Promise((resolve) => {
+  readyResolve = resolve;
+});
 const itemCommands = new Set();
 
 function readSettings(values = octo.settings.get()) {
@@ -87,7 +93,25 @@ function readSettings(values = octo.settings.get()) {
     : DEFAULT_ITEMS;
 }
 
-function canonicalUrl(raw) {
+function isTikTokHost(host) {
+  return host === 'tiktok.com' || host.endsWith('.tiktok.com');
+}
+
+function isLoopbackHost(host) {
+  return host === '127.0.0.1' || host === 'localhost';
+}
+
+function detectLoopback(raw) {
+  try {
+    const parsed = new URL(String(raw || '').trim());
+    return isLoopbackHost(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function canonicalUrl(raw, options) {
+  const allowLoopback = options?.allowLoopback ?? pageIsLoopback;
   const text = String(raw || '').trim();
   if (!text || text.length > 2000) return '';
   let parsed;
@@ -96,8 +120,14 @@ function canonicalUrl(raw) {
   } catch {
     return '';
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
   if (parsed.username || parsed.password) return '';
+  const host = parsed.hostname.toLowerCase();
+  const isTikTok = parsed.protocol === 'https:' && isTikTokHost(host);
+  const isLoopback =
+    allowLoopback &&
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    isLoopbackHost(host);
+  if (!isTikTok && !isLoopback) return '';
   parsed.hash = '';
   for (const key of [...parsed.searchParams.keys()]) {
     if (TRACKING_PARAMS.has(key) || key.startsWith('utm_')) parsed.searchParams.delete(key);
@@ -120,7 +150,7 @@ function cleanText(raw, limit = 90) {
 }
 
 function authorOf(raw) {
-  const url = canonicalUrl(raw);
+  const url = canonicalUrl(raw, { allowLoopback: true });
   if (!url) return '';
   try {
     const match = /^\/@([^/]+)/.exec(new URL(url).pathname);
@@ -162,7 +192,7 @@ function sanitizeItems(raw) {
 
   for (const entry of source) {
     if (!entry || typeof entry !== 'object') continue;
-    const url = canonicalUrl(entry.url);
+    const url = canonicalUrl(entry.url, { allowLoopback: true });
     if (!url || seenUrls.has(url)) continue;
     seenUrls.add(url);
 
@@ -199,7 +229,7 @@ async function persist() {
 async function applyCss() {
   if (cssApplied) return;
   try {
-    await octo.page.injectCSS(CSS);
+    await octo.page.setCSS(CSS_ID, CSS);
     cssApplied = true;
   } catch (error) {
     octo.log('стиль:', error.message);
@@ -210,8 +240,9 @@ async function readPage() {
   try {
     const info = await octo.page.run(PAGE_PROBE);
     if (info && typeof info === 'object') {
+      if (detectLoopback(info.url)) pageIsLoopback = true;
       return {
-        url: canonicalUrl(info.url) || currentUrl,
+        url: canonicalUrl(info.url, { allowLoopback: pageIsLoopback }) || currentUrl,
         title: typeof info.title === 'string' ? info.title : '',
         description: typeof info.description === 'string' ? info.description : '',
       };
@@ -285,7 +316,7 @@ async function refreshPanel() {
 async function savePage(info) {
   const url = canonicalUrl(info.url);
   if (!url) {
-    await octo.notify('Эту ссылку нельзя сохранить: нужен обычный http-адрес');
+    await octo.notify('На полку можно сохранить только страницы TikTok');
     return false;
   }
 
@@ -326,10 +357,24 @@ async function saveCurrent() {
 
 async function saveFromContext(context) {
   clearArmedUntil = 0;
-  const target =
-    canonicalUrl(context?.linkURL) || canonicalUrl(context?.pageURL) || canonicalUrl(currentUrl);
+  const rawLink = typeof context?.linkURL === 'string' ? context.linkURL.trim() : '';
+  if (rawLink) {
+    const linkTarget = canonicalUrl(rawLink);
+    if (!linkTarget) {
+      await octo.notify('На полку можно сохранить только страницы TikTok');
+      return;
+    }
+    if (sameUrl(linkTarget, currentUrl)) {
+      await savePage(await readPage());
+      return;
+    }
+    await savePage({ url: linkTarget, title: context?.selectionText, description: '' });
+    return;
+  }
+
+  const target = canonicalUrl(context?.pageURL) || canonicalUrl(currentUrl);
   if (!target) {
-    await octo.notify('Эту ссылку нельзя сохранить: нужен обычный http-адрес');
+    await octo.notify('На полку можно сохранить только страницы TikTok');
     return;
   }
   if (sameUrl(target, currentUrl)) {
@@ -453,8 +498,15 @@ async function registerBase() {
 }
 
 octo.onActivate(async () => {
-  readSettings();
-  items = (await loadItems()).slice(0, maxItems);
+  try {
+    readSettings();
+    items = (await loadItems()).slice(0, maxItems);
+  } finally {
+    if (readyResolve) {
+      readyResolve();
+      readyResolve = null;
+    }
+  }
   await applyCss();
   await registerBase();
   await refreshPanel();
@@ -464,6 +516,7 @@ octo.onActivate(async () => {
 });
 
 octo.onSettingsChange(async (values) => {
+  await readyPromise;
   readSettings(values);
   if (items.length > maxItems) {
     items = items.slice(0, maxItems);
@@ -478,17 +531,22 @@ octo.onSettingsChange(async (values) => {
   await syncBadge();
 });
 
-octo.onPageReady(({ url }) => {
-  currentUrl = canonicalUrl(url);
-  syncBadge();
+octo.onPageReady(async ({ url }) => {
+  pageIsLoopback = detectLoopback(url);
+  currentUrl = canonicalUrl(url, { allowLoopback: true });
+  await readyPromise;
+  await syncBadge();
 });
 
-octo.onPageNavigate(({ url }) => {
-  currentUrl = canonicalUrl(url);
-  syncBadge();
+octo.onPageNavigate(async ({ url }) => {
+  pageIsLoopback = detectLoopback(url);
+  currentUrl = canonicalUrl(url, { allowLoopback: true });
+  await readyPromise;
+  await syncBadge();
 });
 
 octo.onDeactivate(async () => {
+  cssApplied = false;
   const tasks = [];
   for (const id of ['remove', 'clear']) {
     tasks.push(octo.commands.remove(id).catch(() => {}));
@@ -503,6 +561,7 @@ octo.onDeactivate(async () => {
   tasks.push(octo.ui.contextMenu.remove('save-link').catch(() => {}));
   tasks.push(octo.shortcuts.remove('save').catch(() => {}));
   tasks.push(octo.shortcuts.remove('random').catch(() => {}));
+  tasks.push(octo.page.removeCSS(CSS_ID).catch(() => {}));
   tasks.push(
     octo.page
       .run(`document.documentElement.removeAttribute('data-octo-shelf'); return true;`)

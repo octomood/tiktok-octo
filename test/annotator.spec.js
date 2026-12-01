@@ -60,8 +60,24 @@ test('снимок с аннотацией: окно, стрелка и сохр
       .poll(() => editor.evaluate(() => document.getElementById('annotateCanvas').width))
       .toBeGreaterThan(0);
 
-    // Рисуем стрелку настоящим перетаскиванием.
+    // Пустой холст держит кнопки отмены/очистки неактивными; одиночный клик без
+    // протягивания не добавляет нулевую фигуру в историю отмены.
+    await expect(editor.locator('#btnUndo')).toBeDisabled();
+    await expect(editor.locator('#btnClear')).toBeDisabled();
     const box = await canvas.boundingBox();
+    await editor.mouse.click(box.x + box.width * 0.2, box.y + box.height * 0.2);
+    await expect(editor.locator('#btnUndo')).toBeDisabled();
+
+    // Рисуем стрелку настоящим перетаскиванием.
+    await editor.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.25);
+    await editor.mouse.down();
+    await editor.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.6, { steps: 6 });
+    await editor.mouse.up();
+    await expect(editor.locator('#btnUndo')).toBeEnabled();
+    await editor.click('#btnUndo');
+    await expect(editor.locator('#btnUndo')).toBeDisabled();
+
+    // Рисуем финальную стрелку перед сохранением.
     await editor.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.25);
     await editor.mouse.down();
     await editor.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.6, { steps: 6 });

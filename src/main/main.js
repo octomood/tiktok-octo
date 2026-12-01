@@ -51,7 +51,7 @@ const { createTray, refreshTrayMenu, showWindow, destroyTray } = require('./tray
 const { handleCommand } = require('./commands');
 const { installWebContentsGuards } = require('./hardening');
 const { initUpdates } = require('./updates');
-const { initMpris, isActive: mprisActive } = require('./mpris');
+const { initMpris, isActive: mprisActive, stop: stopMpris } = require('./mpris');
 const autostart = require('./autostart');
 const appimage = require('./appimage-install');
 const ads = require('./ads');
@@ -231,9 +231,8 @@ if (!gotLock) {
       fullscreenNav.syncLabels();
     });
     buildAppMenu();
-    createWindow();
     deepLinks.queueFrom(process.argv);
-    deepLinks.setReady();
+    createWindow();
     applyStartupActions();
     jumpList.install();
     plugins.init({ onChange: rebuildMenus, safeMode: resilience.isSafeMode() });
@@ -282,8 +281,21 @@ if (!gotLock) {
     initUpdates();
     registerMediaKeys();
 
-    ipcMain.on('octo:cmd', (_event, command, payload) => handleCommand(command, payload));
-    ipcMain.on('octo:ready', () => {
+    const isMainWindowSender = (event) =>
+      Boolean(ctx.win && !ctx.win.isDestroyed() && event?.sender === ctx.win.webContents);
+
+    ipcMain.on('octo:cmd', (event, command, payload) => {
+      if (!isMainWindowSender(event)) {
+        logger.warn('ipc', 'ignored ipc from non-shell sender', { channel: 'octo:cmd' });
+        return;
+      }
+      handleCommand(command, payload);
+    });
+    ipcMain.on('octo:ready', (event) => {
+      if (!isMainWindowSender(event)) {
+        logger.warn('ipc', 'ignored ipc from non-shell sender', { channel: 'octo:ready' });
+        return;
+      }
       logger.info('renderer', 'titlebar ready');
       pushState();
       // Сообщаем один раз, что медиа-клавиши не достались (Wayland, заняты).
@@ -292,9 +304,25 @@ if (!gotLock) {
         toast('Медиа-клавиши недоступны в этой среде');
       }
     });
-    ipcMain.on('octo:chrome-height', (_event, height) => setChromeHeight(height));
-    ipcMain.on('octo:find', (_event, payload) => find.handle(payload));
-    ipcMain.on('octo:log', (_event, entry) => {
+    ipcMain.on('octo:chrome-height', (event, height) => {
+      if (!isMainWindowSender(event)) {
+        logger.warn('ipc', 'ignored ipc from non-shell sender', { channel: 'octo:chrome-height' });
+        return;
+      }
+      setChromeHeight(height);
+    });
+    ipcMain.on('octo:find', (event, payload) => {
+      if (!isMainWindowSender(event)) {
+        logger.warn('ipc', 'ignored ipc from non-shell sender', { channel: 'octo:find' });
+        return;
+      }
+      find.handle(payload);
+    });
+    ipcMain.on('octo:log', (event, entry) => {
+      if (!isMainWindowSender(event)) {
+        logger.warn('ipc', 'ignored ipc from non-shell sender', { channel: 'octo:log' });
+        return;
+      }
       if (!entry || typeof entry !== 'object') return;
       const level = String(entry.level || 'INFO').toUpperCase();
       const scope = `ui:${String(entry.scope || 'renderer').slice(0, 24)}`;
@@ -344,6 +372,10 @@ if (!gotLock) {
     globalShortcut.unregisterAll();
     badges.stopSync();
     plugins.dispose();
+    stopMpris();
+    require('./gif').dispose();
+    require('./attention').stop();
+    region.stopDpi();
     destroyTray();
     logger.flush();
   });

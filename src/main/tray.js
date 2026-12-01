@@ -2,7 +2,7 @@
 
 const { Tray, Menu, nativeImage } = require('electron');
 const path = require('node:path');
-const { ctx } = require('./app-context');
+const { ctx, setCloseToTray, pushState } = require('./app-context');
 const { readState, writeState } = require('./store');
 const cosmetics = require('./cosmetics');
 const region = require('./region');
@@ -145,7 +145,10 @@ function refreshTrayMenu() {
         type: 'checkbox',
         checked: saved.closeToTray === true,
         click: () => {
-          writeState({ closeToTray: saved.closeToTray !== true });
+          const next = saved.closeToTray !== true;
+          setCloseToTray(next);
+          writeState({ closeToTray: next });
+          pushState();
           refreshTrayMenu();
         },
       },

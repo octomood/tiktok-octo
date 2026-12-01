@@ -30,12 +30,13 @@ test('санитайзер скрывает токены, пароли, пути
     expect(cleanUrl).not.toContain('xyz');
 
     const cleanText = logger.sanitizeText(
-      `home=${os.homedir()}/secret token=abc123456 Bearer my.jwt.token socks5://user:pass@127.0.0.1:1080`,
+      `home=${os.homedir()}/secret token=abc123456 Bearer my.jwt.token socks5://user:pass@127.0.0.1:1080 exitCode=1`,
     );
     expect(cleanText).not.toContain(os.homedir());
     expect(cleanText).not.toContain('abc123456');
     expect(cleanText).not.toContain('user:pass');
     expect(cleanText).not.toContain('my.jwt.token');
+    expect(cleanText).toContain('exitCode=1');
     expect(cleanText).toContain('~');
 
     const proxyMeta = logger.sanitizeCommandPayload(

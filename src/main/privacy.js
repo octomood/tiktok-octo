@@ -245,11 +245,7 @@ function buildDiagnostics({ fullLogs = false } = {}) {
       state.region?.proxy ? 'включён' : 'нет'
     } · DPI: ${ctx.dpi?.active ? 'активен' : ctx.dpi?.enabled ? 'включён' : 'нет'}`,
     `Тема: ${
-      state.cosmetics?.['dark-theme'] === false
-        ? 'светлая'
-        : state.themeAmoled
-          ? 'тёмная (AMOLED)'
-          : 'тёмная'
+      ctx.themeDark === false ? 'светлая' : state.themeAmoled ? 'тёмная (AMOLED)' : 'тёмная'
     }`,
     `Режим: ${ctx.safeMode ? 'безопасный' : 'обычный'}`,
     `Питание: ${ctx.onBattery ? 'батарея' : 'сеть'}${ctx.eco ? ' · экономный режим' : ''}`,

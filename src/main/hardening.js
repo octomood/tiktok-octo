@@ -11,18 +11,30 @@ const logger = require('./logger');
  * Общие ограничения для всех webContents.
  *
  * Главное здесь — popup'ы OAuth: они создаются самим Electron по
- * action: 'allow' в view.js, и без этого обработчика могли бы уйти на любой
- * сайт или открыть новое окно. Проверка «свой ли это webContents» делается
- * в момент события: на момент web-contents-created ctx.view ещё не заполнен.
+ * action: 'allow' в view.js и регистрируются через registerOAuthPopup(),
+ * чтобы не смешивать их с главным окном оболочки, дочерними окнами и
+ * песочницами плагинов. Для всех неуправляемых локальных окон и плагинов
+ * навигация и открытие новых окон блокируются полностью, без openExternal().
  */
 
-function isOwnContents(wc) {
+const oauthPopups = new WeakSet();
+
+function registerOAuthPopup(wc) {
+  if (wc && !wc.isDestroyed()) oauthPopups.add(wc);
+}
+
+function isManagedContents(wc) {
   return (
-    wc === ctx.win?.webContents ||
     wc === ctx.view?.webContents ||
     wc === ctx.chatView?.webContents ||
     docsWindow.isDocsContents(wc)
   );
+}
+
+function isMainFrameNav(wc, event, isMainFrame) {
+  const isMain =
+    typeof event?.isMainFrame === 'boolean' ? event.isMainFrame : isMainFrame !== false;
+  return isMain && (!event?.frame || event.frame === wc.mainFrame);
 }
 
 /** Навигация, разрешённая внутри popup'а: сам TikTok и экраны OAuth. */
@@ -39,9 +51,10 @@ function installWebContentsGuards() {
     });
 
     // Новые окна из popup'ов не открываем: ссылки OAuth ведём в том же popup,
-    // а сторонние ссылки — в системный браузер.
+    // а сторонние ссылки — в системный браузер. Остальным окнам/плагинам запрещаем.
     wc.setWindowOpenHandler(({ url }) => {
-      if (!isOwnContents(wc)) {
+      if (isManagedContents(wc)) return { action: 'deny' };
+      if (oauthPopups.has(wc)) {
         const allowed = isPopupUrl(url);
         logger.info('hardening', 'popup windowOpen intercepted', {
           url: logger.sanitizeUrl(url),
@@ -52,30 +65,48 @@ function installWebContentsGuards() {
         } else if (!allowed) {
           openExternal(url);
         }
+        return { action: 'deny' };
       }
+      logger.warn('hardening', 'windowOpen blocked on restricted webContents', {
+        url: logger.sanitizeUrl(url),
+      });
       return { action: 'deny' };
     });
 
-    wc.on('will-navigate', (event, url) => {
-      if (isOwnContents(wc) || wc.isDestroyed()) return;
-      if (isPopupUrl(url)) return;
-      logger.warn('hardening', 'popup will-navigate blocked -> external', {
+    wc.on('will-navigate', (event, url, _isInPlace, isMainFrame) => {
+      if (wc.isDestroyed() || isManagedContents(wc)) return;
+      if (oauthPopups.has(wc)) {
+        if (!isMainFrameNav(wc, event, isMainFrame) || isPopupUrl(url)) return;
+        logger.warn('hardening', 'popup will-navigate blocked -> external', {
+          url: logger.sanitizeUrl(url),
+        });
+        event.preventDefault();
+        openExternal(url);
+        return;
+      }
+      logger.warn('hardening', 'will-navigate blocked on shell/aux/plugin', {
         url: logger.sanitizeUrl(url),
       });
       event.preventDefault();
-      openExternal(url);
     });
 
     wc.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
-      if (isOwnContents(wc) || !isMainFrame || wc.isDestroyed()) return;
-      if (isPopupUrl(url)) return;
-      logger.warn('hardening', 'popup will-redirect blocked -> external', {
+      if (wc.isDestroyed() || isManagedContents(wc)) return;
+      if (oauthPopups.has(wc)) {
+        if (!isMainFrameNav(wc, event, isMainFrame) || isPopupUrl(url)) return;
+        logger.warn('hardening', 'popup will-redirect blocked -> external', {
+          url: logger.sanitizeUrl(url),
+        });
+        event.preventDefault();
+        openExternal(url);
+        return;
+      }
+      logger.warn('hardening', 'will-redirect blocked on shell/aux/plugin', {
         url: logger.sanitizeUrl(url),
       });
       event.preventDefault();
-      openExternal(url);
     });
   });
 }
 
-module.exports = { installWebContentsGuards };
+module.exports = { installWebContentsGuards, registerOAuthPopup };

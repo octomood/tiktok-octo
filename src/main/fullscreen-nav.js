@@ -739,6 +739,8 @@ function pageScript(textLabels) {
       updateLabels(nextLabels) {
         if (nextLabels && typeof nextLabels === 'object') {
           state.labels = { ...state.labels, ...nextLabels };
+          const nav = document.getElementById(NAV_ID);
+          if (nav) applyButtonLabels(nav);
         }
       },
       sync,

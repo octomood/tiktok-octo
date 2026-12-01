@@ -124,7 +124,119 @@ test('язык интерфейса и сайта переключается и 
       session.fromPartition('persist:octo-tiktok').cookies.get({ name: 'default_lang' }),
     );
     expect(savedCookies.some((cookie) => cookie.value === 'de')).toBe(true);
+
+    // Английский поиск в палитре команд и корректный заголовок «Поиск команды».
+    await restarted.selectOption('#appLanguageSelect', 'en');
+    await expect(restarted.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(restarted.locator('#paletteInput')).toHaveAttribute(
+      'aria-label',
+      'Search commands',
+    );
+    await restarted.evaluate(() => window.octo.cmd('palette'));
+    await expect(restarted.locator('#paletteInput')).toBeVisible();
+    await restarted.fill('#paletteInput', 'equalizer');
+    await expect(restarted.locator('#paletteList .palette-item').first()).toBeVisible();
+    await expect(restarted.locator('#paletteList')).not.toContainText('Ничего не найдено');
+    await restarted.evaluate(() => window.octo.cmd('palette'));
+
+    // Защита бренда не портит «TikTok de outubro», «TikTok Okt.» и немецкие дефисные формы.
+    const i18nPath = path.join(__dirname, '..', 'src', 'main', 'i18n');
+    const mainTranslate = (source) =>
+      app.evaluate(
+        (_electron, arg) => {
+          const req =
+            process.mainModule?.require ||
+            process.getBuiltinModule('module').createRequire(arg.modPath);
+          return req(arg.modPath).t(arg.source);
+        },
+        { modPath: i18nPath, source },
+      );
+
+    await restarted.selectOption('#appLanguageSelect', 'pt-BR');
+    await expect(restarted.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    const brandNeedMain = await mainTranslate('Нужен TikTok Octo 2.0.0 или новее');
+    const brandNeedDom = await restarted.evaluate(() =>
+      window.octoI18n.translate('Нужен TikTok Octo 2.0.0 или новее'),
+    );
+    expect(brandNeedMain).toContain('TikTok Octo');
+    expect(brandNeedMain).not.toContain('outubro');
+    expect(brandNeedDom).toContain('TikTok Octo');
+    expect(brandNeedDom).not.toContain('outubro');
+
+    await restarted.selectOption('#appLanguageSelect', 'de');
+    await expect(restarted.locator('html')).toHaveAttribute('lang', 'de');
+    const germanSign = await mainTranslate('Официальный плагин: подпись TikTok Octo проверена.');
+    expect(germanSign).toContain('TikTok-Octo-Signatur');
+
+    // CJK/агглютинативные суффиксы после «TikTok Octo» не обрезаются.
+    await restarted.selectOption('#appLanguageSelect', 'ja');
+    await expect(restarted.locator('html')).toHaveAttribute('lang', 'ja');
+    expect(await mainTranslate('Плагины TikTok Octo')).toContain('のプラグイン');
+
+    await restarted.selectOption('#appLanguageSelect', 'ko');
+    await expect(restarted.locator('html')).toHaveAttribute('lang', 'ko');
+    expect(await mainTranslate('Добро пожаловать в TikTok Octo')).toContain('TikTok Octo에');
+
+    await restarted.selectOption('#appLanguageSelect', 'tr');
+    await expect(restarted.locator('html')).toHaveAttribute('lang', 'tr');
+    expect(await mainTranslate('Добро пожаловать в TikTok Octo')).toContain("TikTok Octo'ya");
+
+    // Перевод <textarea>, <kbd> и живое обновление селектов редактора компонентов.
+    await restarted.selectOption('#appLanguageSelect', 'en');
+    await expect(restarted.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(restarted.locator('#filterHashtags')).toHaveAttribute('placeholder', '#spoiler');
+    await expect(restarted.locator('#catFilters .panel-note').last()).not.toContainText('Смотрим');
+    await expect(restarted.locator('#catFocus .panel-note')).toContainText('turns the mode off');
+    await expect(restarted.locator('#catDownloads .panel-note').last()).toContainText(
+      'Placeholders:',
+    );
+    const firstKey = restarted.locator('.keymap-key').first();
+    await expect(firstKey).not.toHaveText(/Не назначено|Нажмите/);
+
+    await restarted.click('[data-cat-head="components"]');
+    await expect(restarted.locator('#compPageSelect option[value="all"]')).toHaveText('All pages');
+    await expect(
+      restarted.locator('.octo-select-trigger[data-for="compPageSelect"] .octo-select-value'),
+    ).toHaveText('All pages');
+    await restarted.evaluate(() => window.octo.cmd('language', 'de'));
+    await expect(restarted.locator('html')).toHaveAttribute('lang', 'de');
+    await expect(restarted.locator('#compPageSelect option[value="all"]')).toHaveText(
+      'Alle Seiten',
+    );
+    await expect(
+      restarted.locator('.octo-select-trigger[data-for="compPageSelect"] .octo-select-value'),
+    ).toHaveText('Alle Seiten');
+    const compOptText = await restarted
+      .locator('#compSelect option[value="id:rowMute"]')
+      .textContent();
+    expect(compOptText).toContain('Schalter');
+    expect(compOptText).not.toMatch(/^(Кнопка|Переключатель)\b/);
   } finally {
     await app?.close();
+  }
+});
+
+test('словари всех 11 языков имеют единый набор ключей, плейсхолдеров и без кириллицы', async () => {
+  const localesDir = path.join(__dirname, '..', 'src', 'main', 'locales');
+  const files = fs
+    .readdirSync(localesDir)
+    .filter((name) => name.endsWith('.json'))
+    .sort();
+  expect(files).toHaveLength(11);
+  const enKeys = Object.keys(
+    JSON.parse(fs.readFileSync(path.join(localesDir, 'en.json'), 'utf8')),
+  ).sort();
+
+  for (const file of files) {
+    const dict = JSON.parse(fs.readFileSync(path.join(localesDir, file), 'utf8'));
+    const keys = Object.keys(dict).sort();
+    expect(keys, `ключи в ${file}`).toEqual(enKeys);
+    for (const [k, v] of Object.entries(dict)) {
+      expect(typeof v, `${file}:${k}`).toBe('string');
+      expect(v, `кириллица в ${file}:${k}`).not.toMatch(/[А-Яа-яЁё]/);
+      const expectedPh = (k.match(/\{\d+\}/g) || []).sort().join(',');
+      const actualPh = (v.match(/\{\d+\}/g) || []).sort().join(',');
+      expect(actualPh, `плейсхолдеры в ${file}:${k}`).toBe(expectedPh);
+    }
   }
 });

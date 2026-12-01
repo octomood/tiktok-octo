@@ -214,6 +214,7 @@ ipcRenderer.on('octo:plugin-event', (_event, message) => {
       runAll(themeHandlers, {
         mode: message.mode || 'dark',
         dark: Boolean(message.dark),
+        amoled: Boolean(message.amoled),
         palette: message.palette || 'octo-lavender',
         tokens: message.tokens || {},
       });

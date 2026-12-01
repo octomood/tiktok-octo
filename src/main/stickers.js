@@ -24,6 +24,7 @@ const path = require('node:path');
 
 const { ctx, pushState, toast } = require('./app-context');
 const { isTikTokUrl } = require('./shared');
+const logger = require('./logger');
 
 const SCHEME = 'octo-sticker';
 const DIR_NAME = 'stickers';
@@ -114,9 +115,9 @@ function readIndex() {
 }
 
 function writeIndex() {
+  const tmp = `${indexPath()}.${process.pid}.tmp`;
   try {
     fs.mkdirSync(rootDir, { recursive: true });
-    const tmp = `${indexPath()}.tmp`;
     fs.writeFileSync(
       tmp,
       JSON.stringify({ version: 1, items: items.map(publicItem) }, null, 2),
@@ -124,6 +125,11 @@ function writeIndex() {
     );
     fs.renameSync(tmp, indexPath());
   } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* временный файл мог не создаться */
+    }
     if (process.env.OCTO_DEBUG) console.warn('[octo] stickers index:', err.message);
   }
 }
@@ -232,6 +238,11 @@ async function addFromDialog() {
 
   let added = 0;
   let skipped = 0;
+  try {
+    fs.mkdirSync(path.join(rootDir, THUMB_DIR), { recursive: true });
+  } catch {
+    /* каталог недоступен */
+  }
 
   for (const source of result.filePaths) {
     const ext = extensionOf(source);
@@ -1578,6 +1589,10 @@ async function runSend(item, wc, ticket, report) {
  * регионах, где доступны личные сообщения.
  */
 async function openNativePanel() {
+  if (sending) {
+    toast('Подождите: предыдущая картинка ещё отправляется');
+    return { ok: false, error: 'busy' };
+  }
   const wc = targetWebContents();
   if (!wc) {
     toast('Страница TikTok ещё не готова');
@@ -1679,8 +1694,11 @@ async function sendItem(item) {
     writeSendLog({ ...report, result });
     return result;
   } catch (err) {
-    writeSendLog({ ...report, error: String(err?.message || err) });
-    throw err;
+    const message = String(err?.message || err);
+    logger.warn('stickers', 'send failed', message);
+    writeSendLog({ ...report, error: message });
+    toast('Не удалось отправить картинку');
+    return { ok: false, error: message };
   } finally {
     clearTimeout(watchdog);
     if (activeSend === ticket) {

@@ -22,7 +22,7 @@ const {
   wrapPageRun,
   unwrapPageRun,
 } = require('./page-world');
-const { verifyInstalled, manifestFor, saveRecord, setRecordSettings } = require('./installer');
+const { verifyInstalled, manifestFor, setRecordSettings } = require('./installer');
 const { LIMITS, PROTOCOL } = require('./constants');
 const state = require('./state');
 const { normalizeTikTokUrl } = require('./navigation');
@@ -45,10 +45,12 @@ const logger = require('../logger');
  */
 
 const hostWindows = new Map();
+const unloadingPlugins = new Map();
 const pluginSessions = new Map();
 const pendingEvents = new Map();
 let initialized = false;
 let onChange = null;
+let notifyTimer = null;
 let onError = null;
 let nextEventToken = 1;
 /** Изолированные миры, уже занятые плагинами в этом запуске. */
@@ -143,13 +145,19 @@ function servePluginFile(id, rawUrl, root = state.pluginDir(id)) {
   }
 
   try {
-    const stat = fs.statSync(file);
+    const realRoot = fs.realpathSync(root);
+    const realFile = fs.realpathSync(file);
+    const realRel = path.relative(realRoot, realFile);
+    if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) {
+      return textResponse('Not found', 404);
+    }
+    const stat = fs.statSync(realFile);
     if (!stat.isFile() || stat.size > LIMITS.fileBytes) return textResponse('Not found', 404);
-    const data = fs.readFileSync(file);
+    const data = fs.readFileSync(realFile);
     return new Response(new Uint8Array(data), {
       status: 200,
       headers: {
-        'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        'content-type': MIME[path.extname(realFile).toLowerCase()] || 'application/octet-stream',
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
       },
@@ -236,8 +244,39 @@ function registrations(entry) {
   };
 }
 
-function notifyChange() {
-  if (onChange) onChange();
+function notifyChange(immediate = false) {
+  if (!onChange) return;
+  if (immediate) {
+    clearTimeout(notifyTimer);
+    notifyTimer = null;
+    onChange();
+    return;
+  }
+  if (notifyTimer) return;
+  notifyTimer = setTimeout(() => {
+    notifyTimer = null;
+    if (onChange) onChange();
+  }, 24);
+  if (typeof notifyTimer.unref === 'function') notifyTimer.unref();
+}
+
+function flushHostData(entry, { includeLogs = false } = {}) {
+  if (!entry || entry.record?.dev) return;
+  const fields = {};
+  if (includeLogs) {
+    entry.record.lastLogs = entry.logs.slice(-60);
+    fields.lastLogs = entry.record.lastLogs;
+  }
+  if (entry.dirtyStorage) {
+    fields.storage = entry.record.storage;
+    entry.dirtyStorage = false;
+  }
+  if (entry.dirtySecrets) {
+    fields.secrets = entry.record.secrets;
+    entry.dirtySecrets = false;
+  }
+  if (Object.keys(fields).length === 0) return;
+  state.patch(entry.id, fields);
 }
 
 function setError(entry, message, options = {}) {
@@ -246,8 +285,7 @@ function setError(entry, message, options = {}) {
   logger.error('plugin', `${entry.id}: ${message}`, { crash: Boolean(options.crash) });
   pushLog(entry, 'error', message);
   if (options.crash) {
-    entry.record.lastLogs = entry.logs.slice(-60);
-    if (!entry.record.dev) saveRecord(entry.record);
+    flushHostData(entry, { includeLogs: true });
   }
   if (onError) onError(entry.id, message, options);
 }
@@ -369,6 +407,7 @@ async function reapplyCss(entry) {
 
 async function load(record) {
   if (!initialized) return false;
+  if (unloadingPlugins.has(record.id)) await unloadingPlugins.get(record.id);
   if (hostWindows.has(record.id)) await unload(record.id);
   if (hostWindows.size >= LIMITS.maxPlugins) {
     if (onError) onError(record.id, 'Слишком много одновременно запущенных плагинов');
@@ -399,8 +438,11 @@ async function load(record) {
     wc: null,
     session: null,
     active: false,
+    deactivating: false,
     ready: false,
     error: '',
+    dirtyStorage: false,
+    dirtySecrets: false,
     worldId: worldIdFor(record.id),
     commands: new Map(),
     panelRows: new Map(),
@@ -492,7 +534,8 @@ async function load(record) {
     setTimeout(() => {
       if (hostWindows.get(record.id) === entry && entry.win && !entry.win.isDestroyed()) {
         entry.win.destroy();
-        if (onError) onError(record.id, 'Плагин завис и был остановлен', { crash: true });
+        setError(entry, 'Плагин завис и был остановлен', { crash: true });
+        notifyChange();
       }
     }, 5000);
   });
@@ -513,28 +556,39 @@ async function load(record) {
   return true;
 }
 
-async function unload(id) {
+async function performUnload(id) {
   const entry = hostWindows.get(id);
   if (!entry) return;
-  hostWindows.delete(id);
+  entry.active = false;
+  entry.deactivating = true;
   entry.watchers.clear();
   syncWatchTimer();
   if (activeDialog && activeDialog.pluginId === id) {
     cancelDialog();
   }
+  await requestDeactivate(entry);
   if (entry.saveTimer) {
     clearTimeout(entry.saveTimer);
-    if (!entry.record.dev) saveRecord(entry.record);
+    entry.saveTimer = null;
   }
-  entry.record.lastLogs = entry.logs.slice(-60);
-  if (!entry.record.dev) saveRecord(entry.record);
-  await requestDeactivate(entry);
+  flushHostData(entry, { includeLogs: true });
+  if (hostWindows.get(id) === entry) hostWindows.delete(id);
   await removeCss(entry);
   if (entry.win && !entry.win.isDestroyed()) entry.win.destroy();
   if (entry.session) {
     entry.session.clearStorageData().catch(() => {});
   }
-  notifyChange();
+  notifyChange(true);
+}
+
+async function unload(id) {
+  const pending = unloadingPlugins.get(id);
+  if (pending) return pending;
+  const task = performUnload(id).finally(() => {
+    if (unloadingPlugins.get(id) === task) unloadingPlugins.delete(id);
+  });
+  unloadingPlugins.set(id, task);
+  return task;
 }
 
 async function unloadAll() {
@@ -544,6 +598,7 @@ async function unloadAll() {
     watchTimer = null;
   }
   await Promise.all([...hostWindows.keys()].map((id) => unload(id)));
+  notifyChange(true);
 }
 
 function hasAnyWatchers() {
@@ -727,7 +782,7 @@ function scheduleSave(entry) {
   if (entry.saveTimer) return;
   entry.saveTimer = setTimeout(() => {
     entry.saveTimer = null;
-    saveRecord(entry.record);
+    flushHostData(entry);
   }, 300);
 }
 
@@ -883,6 +938,7 @@ async function handleNetwork(entry, payload) {
       if (buffer.length > LIMITS.networkResponseBytes) {
         return hostForbidden('Ответ больше 2 МБ');
       }
+      total += buffer.length;
       chunks.push(buffer);
     }
 
@@ -1147,6 +1203,7 @@ async function handleApi(entry, method, payload) {
           return hostForbidden('Хранилище секретов заполнено');
         }
         entry.record.secrets = next;
+        entry.dirtySecrets = true;
         scheduleSave(entry);
         return { ok: true };
       } catch (err) {
@@ -1157,7 +1214,10 @@ async function handleApi(entry, method, payload) {
     case 'secrets.get': {
       const key = String(payload?.key || '');
       if (!STORAGE_KEY_RE.test(key)) return hostForbidden('Некорректный ключ секрета');
-      const encrypted = entry.record.secrets?.[key];
+      const encrypted =
+        entry.record.secrets && Object.hasOwn(entry.record.secrets, key)
+          ? entry.record.secrets[key]
+          : null;
       if (!encrypted) return { ok: true, result: null };
       if (!safeStorage.isEncryptionAvailable()) {
         return hostForbidden('Системное хранилище секретов недоступно');
@@ -1178,12 +1238,14 @@ async function handleApi(entry, method, payload) {
       const secrets = { ...(entry.record.secrets || {}) };
       delete secrets[key];
       entry.record.secrets = secrets;
+      entry.dirtySecrets = true;
       scheduleSave(entry);
       return { ok: true };
     }
 
     case 'secrets.clear':
       entry.record.secrets = {};
+      entry.dirtySecrets = true;
       scheduleSave(entry);
       return { ok: true };
 
@@ -1200,7 +1262,11 @@ async function handleApi(entry, method, payload) {
     case 'storage.get': {
       const key = String(payload?.key || '');
       if (!STORAGE_KEY_RE.test(key)) return hostForbidden('Некорректный ключ хранилища');
-      return { ok: true, result: entry.record.storage?.[key] ?? null };
+      const value =
+        entry.record.storage && Object.hasOwn(entry.record.storage, key)
+          ? entry.record.storage[key]
+          : null;
+      return { ok: true, result: value };
     }
 
     case 'storage.set': {
@@ -1226,6 +1292,7 @@ async function handleApi(entry, method, payload) {
         return hostForbidden('Хранилище плагина заполнено');
       }
       entry.record.storage = storage;
+      entry.dirtyStorage = true;
       scheduleSave(entry);
       return { ok: true };
     }
@@ -1236,12 +1303,14 @@ async function handleApi(entry, method, payload) {
       const storage = { ...(entry.record.storage || {}) };
       delete storage[key];
       entry.record.storage = storage;
+      entry.dirtyStorage = true;
       scheduleSave(entry);
       return { ok: true };
     }
 
     case 'storage.clear':
       entry.record.storage = {};
+      entry.dirtyStorage = true;
       scheduleSave(entry);
       return { ok: true };
 
@@ -1758,8 +1827,15 @@ async function handleApi(entry, method, payload) {
 function updateSettings(record) {
   const entry = hostWindows.get(record.id);
   if (!entry) return;
-  entry.record = record;
-  send(entry, 'settings-changed', { settings: { ...record.settings } });
+  entry.record.settings = { ...(record.settings || {}) };
+  send(entry, 'settings-changed', { settings: { ...entry.record.settings } });
+}
+
+function updateSecrets(id, secrets) {
+  const entry = hostWindows.get(id);
+  if (!entry) return;
+  entry.record.secrets = { ...(secrets || {}) };
+  entry.dirtySecrets = false;
 }
 
 function sendSettingAction(id, key) {
@@ -1994,6 +2070,7 @@ module.exports = {
   contextMenuItems,
   getLogs,
   updateSettings,
+  updateSecrets,
   summaryRows,
   getHost,
   registrations,

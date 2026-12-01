@@ -18,7 +18,6 @@ const { isTikTokUrl, isTikTokAuthUrl, isOAuthPopupUrl } = require('./shared');
  * проверяют `debugger.isAttached()` и не отцепляют чужое подключение.
  */
 
-let target = null;
 let desired = false;
 let md3Enabled = true;
 /** Владение отладчиком по конкретному WebContents (лента и чат раздельно). */
@@ -27,6 +26,10 @@ const ownedByWc = new WeakSet();
 // «выключить → включить» иначе выполняются наперегонки, и отложенный detach
 // старого вызова снимает режим уже после того, как новый его включил.
 let queue = Promise.resolve();
+
+function defaultTarget() {
+  return require('./app-context').ctx.view?.webContents || null;
+}
 
 function alive(wc) {
   return Boolean(wc && !wc.isDestroyed?.() && wc.debugger);
@@ -79,12 +82,10 @@ function detachOwned(wc) {
  */
 function applyNow(wc, on) {
   if (!alive(wc)) {
-    detachOwned(target);
-    if (target === wc) target = null;
+    if (wc) ownedByWc.delete(wc);
     return false;
   }
 
-  target = wc;
   const effectiveOn = Boolean(on) && shouldAttachForUrl(wc.getURL());
   if (!effectiveOn && !ownedByWc.has(wc) && !wc.debugger.isAttached()) {
     return false;
@@ -93,7 +94,10 @@ function applyNow(wc, on) {
   try {
     if (!wc.debugger.isAttached()) {
       wc.debugger.attach('1.3');
-      ownedByWc.add(wc);
+      if (!ownedByWc.has(wc)) {
+        ownedByWc.add(wc);
+        wc.once('destroyed', () => ownedByWc.delete(wc));
+      }
     }
     return wc.debugger
       .sendCommand('Emulation.setAutoDarkModeOverride', { enabled: effectiveOn })
@@ -116,14 +120,14 @@ function applyNow(wc, on) {
 }
 
 /** Ставит применение в очередь: последний вызов задаёт итоговое состояние. */
-function apply(wc = target, on = desired) {
+function apply(wc = defaultTarget(), on = desired) {
   const next = queue.then(() => applyNow(wc, on)).catch(() => false);
   queue = next;
   return next;
 }
 
 /** Повторить текущее состояние после навигации или закрытия DevTools. */
-function sync(wc = target) {
+function sync(wc = defaultTarget()) {
   return apply(wc, desired);
 }
 
@@ -134,8 +138,20 @@ function setEnabled(wc, on) {
 }
 
 /** Временно снять режим, не меняя выбор пользователя (например, для DevTools). */
-function suspend(wc = target) {
+function suspend(wc = defaultTarget()) {
   return apply(wc, false);
+}
+
+/** Принудительно отцепить отладчик от конкретного WebContents (при закрытии/смене профиля). */
+function detach(wc) {
+  if (!wc) return Promise.resolve();
+  const next = queue
+    .then(() => {
+      detachOwned(wc);
+    })
+    .catch(() => {});
+  queue = next;
+  return next;
 }
 
 /** Сообщить, включено ли перекрашивание MD3 (на доменах TikTok заменяет auto dark). */
@@ -147,4 +163,4 @@ function isEnabled() {
   return desired;
 }
 
-module.exports = { setEnabled, setMd3Enabled, sync, suspend, isEnabled };
+module.exports = { setEnabled, setMd3Enabled, sync, suspend, detach, isEnabled };

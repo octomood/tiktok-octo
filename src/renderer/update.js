@@ -63,6 +63,7 @@ function render() {
   if (phase.action) action.textContent = phase.action;
 
   $('btnLater').textContent = phase.later;
+  document.querySelector('.update-actions')?.classList.toggle('is-single', !phase.action);
 
   $('updateProgress').hidden = !phase.progress;
   if (phase.progress) {

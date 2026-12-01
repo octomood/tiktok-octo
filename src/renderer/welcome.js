@@ -33,8 +33,19 @@
   let proxyEnabled = false;
   let dpiEnabled = false;
   let wasOpen = false;
+  let lastFocused = null;
   let languagesSignature = '';
   let foundSignature = '';
+
+  function visibleFocusables() {
+    return [...el.root.querySelectorAll('button, input, select, textarea, [tabindex]')].filter(
+      (node) => {
+        if (node.disabled || node.tabIndex < 0) return false;
+        if (node.hidden || node.closest('[hidden]')) return false;
+        return node.offsetParent !== null || getComputedStyle(node).position === 'fixed';
+      },
+    );
+  }
 
   function fillLanguages() {
     const languages = Array.isArray(state.languages) ? state.languages : [];
@@ -120,17 +131,32 @@
     el.root.hidden = !open;
 
     if (!open) {
+      if (
+        wasOpen &&
+        lastFocused &&
+        lastFocused.isConnected &&
+        typeof lastFocused.focus === 'function'
+      ) {
+        try {
+          lastFocused.focus({ preventScroll: true });
+        } catch {
+          /* элемент уже недоступен */
+        }
+      }
+      lastFocused = null;
       wasOpen = false;
       return;
     }
 
     // Открыли мастер (впервые или повторно) — берём сохранённый адрес.
     if (!wasOpen) {
+      lastFocused = document.activeElement;
       wasOpen = true;
       proxyEnabled = Boolean(state.region && state.region.proxy);
       dpiEnabled = Boolean(state.dpi && state.dpi.enabled);
       el.proxy.value = (state.region && state.region.proxy) || '';
-      el.language.focus();
+      if (window.octoFocusSelect) window.octoFocusSelect(el.language);
+      else el.language.focus();
     }
 
     fillLanguages();
@@ -181,6 +207,26 @@
       dpiEnabled,
       proxy: el.proxy.value.trim(),
     });
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (!wasOpen || el.root.hidden || event.key !== 'Tab') return;
+    const focusables = visibleFocusables();
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (!el.root.contains(document.activeElement)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   });
 
   api.onState((next) => {

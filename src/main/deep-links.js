@@ -21,6 +21,12 @@ const logger = require('./logger');
 let pending = '';
 let ready = false;
 
+function takePending() {
+  const url = pending;
+  pending = '';
+  return url;
+}
+
 function flush() {
   if (!ready || !pending) return;
   const url = pending;
@@ -66,7 +72,11 @@ function init() {
   app.on('open-url', (event, url) => {
     event.preventDefault();
     const target = decodeArgument(url);
-    if (isTikTokUrl(target)) open(target);
+    if (isTikTokUrl(target)) {
+      open(target);
+      if (ctx.win && !ctx.win.isDestroyed()) require('./tray').showWindow();
+      else require('./window').createWindow();
+    }
   });
 }
 
@@ -79,6 +89,8 @@ module.exports = {
   PROTOCOL,
   init,
   setReady,
+  flush,
+  takePending,
   open,
   queueFrom,
   decodeArgument,

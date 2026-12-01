@@ -262,3 +262,84 @@ test('обновление файлом: смена издателя не пол
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('каталог проверяет подпись релиза с id плагина', () => {
+  const crypto = require('node:crypto');
+  const registry = require('../src/main/plugins/registry');
+  const { PUBLIC_KEYS } = require('../src/main/plugins/plugin-trust');
+
+  const keypair = crypto.generateKeyPairSync('ed25519');
+  const pem = keypair.publicKey.export({ type: 'spki', format: 'pem' });
+  const id = 'app.octo.registry-signed';
+  const version = '1.2.3';
+  const sha256 = 'a'.repeat(64);
+  const signature = crypto
+    .sign(null, Buffer.from(`octo-plugin-v1\n${id}\n${version}\n${sha256}`), keypair.privateKey)
+    .toString('base64');
+
+  PUBLIC_KEYS.push(pem);
+  try {
+    const normalized = registry.normalizeRegistry({
+      schema: 1,
+      plugins: [
+        {
+          id,
+          name: 'Signed Plugin',
+          releases: [
+            {
+              version,
+              sha256,
+              signature,
+              download: 'https://example.com/signed.octoplugin',
+            },
+          ],
+        },
+      ],
+    });
+    expect(normalized.plugins).toHaveLength(1);
+    expect(normalized.plugins[0].verified).toBe(true);
+  } finally {
+    PUBLIC_KEYS.pop();
+  }
+});
+
+test('кэш состояния плагинов возвращает копии и реагирует на внешнюю запись', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'octo-plugin-state-'));
+  const stateId = require.resolve('../src/main/plugins/state');
+  const prevModule = require.cache[stateId];
+  delete require.cache[stateId];
+  const freshState = require(stateId);
+  const file = path.join(root, 'plugins-state.json');
+  freshState.statePath = () => file;
+  freshState.resetCacheForTests();
+
+  try {
+    freshState.set({ id: 'app.octo.cached', version: '1.0.0', enabled: true, settings: { a: 1 } });
+
+    const snapshot = freshState.read();
+    snapshot.plugins['app.octo.cached'].version = '9.9.9';
+    snapshot.settings.allowUnsigned = false;
+
+    // Мутация возвращённого снимка не портит кэш.
+    expect(freshState.get('app.octo.cached').version).toBe('1.0.0');
+    expect(freshState.getSettings().allowUnsigned).toBe(true);
+    expect(freshState.stats().installed).toBe(1);
+
+    freshState.patch('app.octo.cached', { enabled: false });
+    expect(freshState.get('app.octo.cached').enabled).toBe(false);
+
+    // Внешняя запись с другим размером файла сбрасывает stat-кэш.
+    const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    onDisk.plugins['app.octo.cached'].version = '2.0.0-external';
+    fs.writeFileSync(file, JSON.stringify(onDisk, null, 2));
+    expect(freshState.get('app.octo.cached').version).toBe('2.0.0-external');
+
+    expect(freshState.remove('app.octo.cached')).toBe(true);
+    expect(freshState.list()).toEqual([]);
+  } finally {
+    freshState.resetCacheForTests();
+    if (prevModule) require.cache[stateId] = prevModule;
+    else delete require.cache[stateId];
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

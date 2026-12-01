@@ -16,7 +16,8 @@ body.octo-frameless.is-maximized {
   justify-content: space-between;
   gap: 10px;
   height: 38px;
-  padding: 0 8px 0 12px;
+  padding-block: 0;
+  padding-inline: 12px 8px;
   background:
     radial-gradient(
       220px 60px at 0% 50%,
@@ -89,11 +90,13 @@ body.octo-frameless.is-maximized {
 }
 
 .octo-winbar-btn:first-child {
-  border-radius: var(--md-shape-pill, 24px) 6px 6px var(--md-shape-pill, 24px);
+  border-start-start-radius: var(--md-shape-pill, 24px);
+  border-end-start-radius: var(--md-shape-pill, 24px);
 }
 
 .octo-winbar-btn:last-child {
-  border-radius: 6px var(--md-shape-pill, 24px) var(--md-shape-pill, 24px) 6px;
+  border-start-end-radius: var(--md-shape-pill, 24px);
+  border-end-end-radius: var(--md-shape-pill, 24px);
 }
 
 .octo-winbar-btn:only-child {
@@ -112,11 +115,18 @@ body.octo-frameless.is-maximized {
 }
 
 .octo-winbar-btn:first-child:hover {
-  border-radius: var(--md-shape-pill, 24px) 12px 12px var(--md-shape-pill, 24px);
+  border-start-start-radius: var(--md-shape-pill, 24px);
+  border-end-start-radius: var(--md-shape-pill, 24px);
 }
 
 .octo-winbar-btn:last-child:hover {
-  border-radius: 12px var(--md-shape-pill, 24px) var(--md-shape-pill, 24px) 12px;
+  border-start-end-radius: var(--md-shape-pill, 24px);
+  border-end-end-radius: var(--md-shape-pill, 24px);
+}
+
+.octo-winbar-btn:focus-visible {
+  outline: 2px solid var(--md-primary, #8c84a9);
+  outline-offset: -2px;
 }
 
 .octo-winbar-btn:active {
@@ -144,20 +154,14 @@ body.is-maximized .octo-winbar .ico-restore {
   display: inline;
 }
 
-[dir='rtl'] .octo-winbar-btn:first-child {
-  border-radius: 6px var(--md-shape-pill, 24px) var(--md-shape-pill, 24px) 6px;
-}
-
-[dir='rtl'] .octo-winbar-btn:last-child {
-  border-radius: var(--md-shape-pill, 24px) 6px 6px var(--md-shape-pill, 24px);
-}
-
-[dir='rtl'] .octo-winbar-btn:first-child:hover {
-  border-radius: 12px var(--md-shape-pill, 24px) var(--md-shape-pill, 24px) 12px;
-}
-
-[dir='rtl'] .octo-winbar-btn:last-child:hover {
-  border-radius: var(--md-shape-pill, 24px) 12px 12px var(--md-shape-pill, 24px);
+[dir='rtl'] .octo-winbar {
+  background:
+    radial-gradient(
+      220px 60px at 100% 50%,
+      color-mix(in srgb, var(--md-primary, #8c84a9) 14%, transparent),
+      transparent 72%
+    ),
+    var(--md-surface-container-low, #211d30);
 }
 
 @media (prefers-reduced-motion: reduce) {

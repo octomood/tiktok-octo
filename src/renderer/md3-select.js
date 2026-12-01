@@ -11,7 +11,9 @@
 (() => {
   const ENHANCED = new WeakSet();
   const RECORDS = new WeakMap();
+  const ALL_SELECTS = new Set();
   const MENU_ID = 'octoSelectMenu';
+  const LIST_ID = 'octoSelectList';
   const CHECK_SVG =
     '<svg class="octo-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 10.2 3.6 3.6 7.4-7.6"/></svg>';
   const CHEVRON_SVG =
@@ -19,6 +21,7 @@
 
   let activeRecord = null;
   let sharedMenu = null;
+  let sharedList = null;
   let valuePatched = false;
 
   function selectedOptionOf(select) {
@@ -32,8 +35,14 @@
     if (!rec) return;
     const { wrap, trigger, valueEl } = rec;
     const opt = selectedOptionOf(select);
+    valueEl.dataset.i18nSkip = '1';
     valueEl.textContent = opt ? opt.textContent.trim() : '';
     trigger.disabled = Boolean(select.disabled);
+    const a11yName = deriveAccessibleName(select);
+    if (a11yName) {
+      trigger.setAttribute('data-octo-custom-tooltip', '1');
+      trigger.setAttribute('aria-label', a11yName);
+    }
     wrap.hidden = Boolean(select.hidden);
     wrap.classList.toggle('octo-select--wide', select.classList.contains('panel-select--wide'));
     if (activeRecord && activeRecord.select === select) {
@@ -80,16 +89,15 @@
     sharedMenu = document.createElement('div');
     sharedMenu.id = MENU_ID;
     sharedMenu.className = 'octo-select-menu';
-    sharedMenu.setAttribute('role', 'listbox');
     sharedMenu.hidden = true;
     document.body.append(sharedMenu);
     return sharedMenu;
   }
 
   function refreshMenuSelection() {
-    if (!sharedMenu || !activeRecord) return;
+    if (!sharedList || !activeRecord) return;
     const current = activeRecord.select.value;
-    for (const btn of sharedMenu.querySelectorAll('.octo-select-opt')) {
+    for (const btn of sharedList.querySelectorAll('.octo-select-opt')) {
       const selected = btn.dataset.value === current;
       btn.classList.toggle('is-selected', selected);
       btn.setAttribute('aria-selected', String(selected));
@@ -102,6 +110,7 @@
     activeRecord.trigger.classList.remove('is-open');
     activeRecord.trigger.setAttribute('aria-expanded', 'false');
     activeRecord = null;
+    window.octo?.cmd?.('selectMenuOpen', false);
     if (sharedMenu) {
       sharedMenu.classList.remove('is-open');
       sharedMenu.hidden = true;
@@ -125,6 +134,7 @@
 
     const label = document.createElement('span');
     label.className = 'octo-select-opt-label';
+    label.dataset.i18nSkip = '1';
     label.textContent = option.textContent.trim();
     btn.append(label);
     btn.insertAdjacentHTML('beforeend', CHECK_SVG);
@@ -140,6 +150,30 @@
     return btn;
   }
 
+  function filterMenuOptions(menu, query) {
+    const list = menu.querySelector('.octo-select-list') || menu;
+    const q = String(query || '')
+      .trim()
+      .toLowerCase();
+    for (const opt of list.querySelectorAll('.octo-select-opt')) {
+      const label = (opt.textContent || '').toLowerCase();
+      opt.hidden = Boolean(q && !label.includes(q));
+    }
+    for (const node of list.children) {
+      if (!node.classList.contains('octo-select-group')) continue;
+      let hasVisible = false;
+      let cursor = node.nextElementSibling;
+      while (cursor && !cursor.classList.contains('octo-select-group')) {
+        if (cursor.classList.contains('octo-select-opt') && !cursor.hidden) {
+          hasVisible = true;
+          break;
+        }
+        cursor = cursor.nextElementSibling;
+      }
+      node.hidden = !hasVisible;
+    }
+  }
+
   function positionMenu(trigger, menu) {
     const rect = trigger.getBoundingClientRect();
     const minW = Math.max(rect.width, 190);
@@ -153,9 +187,13 @@
     const spaceAbove = rect.top - 10;
     const openUp = spaceBelow < Math.min(menuH, 200) && spaceAbove > spaceBelow;
 
-    const top = openUp
-      ? Math.max(8, rect.top - Math.min(menuH, spaceAbove) - 6)
-      : Math.min(window.innerHeight - Math.min(menuH, 160) - 8, rect.bottom + 6);
+    if (openUp) {
+      menu.style.top = 'auto';
+      menu.style.bottom = `${Math.round(window.innerHeight - rect.top + 6)}px`;
+    } else {
+      menu.style.bottom = 'auto';
+      menu.style.top = `${Math.round(Math.min(window.innerHeight - Math.min(menuH, 160) - 8, rect.bottom + 6))}px`;
+    }
 
     const alignRight =
       rect.left + width > window.innerWidth - 8 || rect.left > window.innerWidth / 2;
@@ -163,7 +201,6 @@
       ? Math.max(8, rect.right - width)
       : Math.min(window.innerWidth - width - 8, rect.left);
 
-    menu.style.top = `${Math.round(top)}px`;
     menu.style.left = `${Math.round(left)}px`;
     menu.style.maxHeight = `${Math.max(140, Math.min(320, (openUp ? spaceAbove : spaceBelow) - 6))}px`;
     menu.classList.toggle('is-up', openUp);
@@ -182,21 +219,58 @@
     const menu = ensureMenu();
     menu.textContent = '';
 
+    let searchInput = null;
+    if (select.options.length > 25) {
+      const searchWrap = document.createElement('div');
+      searchWrap.className = 'octo-select-search-wrap';
+      searchInput = document.createElement('input');
+      searchInput.type = 'search';
+      searchInput.className = 'octo-select-search';
+      const placeholder = window.octoI18n ? window.octoI18n.translate('Поиск…') : 'Поиск…';
+      searchInput.placeholder = placeholder;
+      searchInput.setAttribute('aria-label', placeholder);
+      searchInput.autocomplete = 'off';
+      searchInput.spellcheck = false;
+      searchInput.addEventListener('input', () => {
+        filterMenuOptions(menu, searchInput.value);
+      });
+      searchInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          const first = menu.querySelector('.octo-select-opt:not(:disabled):not([hidden])');
+          if (first) {
+            event.preventDefault();
+            first.click();
+          }
+        }
+      });
+      searchWrap.append(searchInput);
+      menu.append(searchWrap);
+    }
+
+    const list = document.createElement('div');
+    list.id = LIST_ID;
+    list.className = 'octo-select-list';
+    list.setAttribute('role', 'listbox');
+    sharedList = list;
+
     for (const child of select.children) {
       if (child.tagName === 'OPTGROUP') {
         const groupLabel = document.createElement('div');
         groupLabel.className = 'octo-select-group';
+        groupLabel.dataset.i18nSkip = '1';
         groupLabel.textContent = child.label || '';
-        menu.append(groupLabel);
+        list.append(groupLabel);
         for (const opt of child.children) {
-          if (opt.tagName === 'OPTION') menu.append(createOptionButton(select, opt));
+          if (opt.tagName === 'OPTION') list.append(createOptionButton(select, opt));
         }
       } else if (child.tagName === 'OPTION') {
-        menu.append(createOptionButton(select, child));
+        list.append(createOptionButton(select, child));
       }
     }
+    menu.append(list);
 
     activeRecord = rec;
+    window.octo?.cmd?.('selectMenuOpen', true);
     rec.scrollParent = select.closest(
       '.settings-content, .welcome-card, .plugins-main, .panel-dialog',
     );
@@ -207,8 +281,8 @@
     positionMenu(trigger, menu);
 
     const selectedBtn =
-      menu.querySelector('.octo-select-opt.is-selected') ||
-      menu.querySelector('.octo-select-opt:not(:disabled)');
+      list.querySelector('.octo-select-opt.is-selected') ||
+      list.querySelector('.octo-select-opt:not(:disabled)');
     if (selectedBtn) {
       const top = selectedBtn.offsetTop;
       const bottom = top + selectedBtn.offsetHeight;
@@ -219,28 +293,45 @@
         );
       }
     }
+    if (searchInput) {
+      searchInput.focus({ preventScroll: true });
+    } else if (selectedBtn) {
+      selectedBtn.focus({ preventScroll: true });
+    }
   }
 
   function moveFocusInMenu(menu, delta) {
-    const items = Array.from(menu.querySelectorAll('.octo-select-opt:not(:disabled)'));
+    const items = Array.from(
+      menu.querySelectorAll('.octo-select-opt:not(:disabled):not([hidden])'),
+    );
     if (!items.length) return;
     const idx = items.indexOf(document.activeElement);
-    const next = idx < 0 ? 0 : (idx + delta + items.length) % items.length;
+    const next =
+      idx < 0 ? (delta < 0 ? items.length - 1 : 0) : (idx + delta + items.length) % items.length;
     items[next].focus();
     items[next].scrollIntoView({ block: 'nearest' });
   }
 
-  function deriveAccessibleName(select) {
-    const explicit = select.getAttribute('aria-label');
+  function deriveSourceAccessibleName(select) {
+    const explicit =
+      window.octoI18n?.attrSource?.(select, 'aria-label') || select.getAttribute('aria-label');
     if (explicit) return explicit;
     if (select.id) {
       const label = document.querySelector(`label[for="${select.id}"]`);
-      if (label && label.textContent.trim()) return label.textContent.trim();
+      const text = (window.octoI18n?.source?.(label) || label?.textContent || '').trim();
+      if (text) return text;
     }
     const rowLabel = select
       .closest('.panel-row, .setting-control')
       ?.querySelector('.panel-row-label, label');
-    return rowLabel ? rowLabel.textContent.trim() : '';
+    const rowText = (window.octoI18n?.source?.(rowLabel) || rowLabel?.textContent || '').trim();
+    return rowText;
+  }
+
+  function deriveAccessibleName(select) {
+    const source = deriveSourceAccessibleName(select);
+    if (!source) return '';
+    return window.octoI18n ? window.octoI18n.translate(source) : source;
   }
 
   function enhanceSelect(select) {
@@ -257,6 +348,7 @@
     trigger.className = 'octo-select-trigger';
     trigger.setAttribute('aria-haspopup', 'listbox');
     trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', LIST_ID);
     const a11yName = deriveAccessibleName(select);
     if (a11yName) trigger.setAttribute('aria-label', a11yName);
     if (select.id) trigger.dataset.for = select.id;
@@ -274,6 +366,7 @@
 
     const rec = { wrap, select, trigger, valueEl };
     RECORDS.set(select, rec);
+    ALL_SELECTS.add(select);
     syncRecord(select);
 
     trigger.addEventListener('click', (event) => {
@@ -329,6 +422,8 @@
     'keydown',
     (event) => {
       if (!activeRecord || !sharedMenu) return;
+      const inSearch =
+        document.activeElement && document.activeElement.classList.contains('octo-select-search');
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -339,13 +434,13 @@
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
         moveFocusInMenu(sharedMenu, -1);
-      } else if (event.key === 'Home') {
+      } else if (event.key === 'Home' && !inSearch) {
         event.preventDefault();
-        const first = sharedMenu.querySelector('.octo-select-opt:not(:disabled)');
+        const first = sharedMenu.querySelector('.octo-select-opt:not(:disabled):not([hidden])');
         if (first) first.focus();
-      } else if (event.key === 'End') {
+      } else if (event.key === 'End' && !inSearch) {
         event.preventDefault();
-        const items = sharedMenu.querySelectorAll('.octo-select-opt:not(:disabled)');
+        const items = sharedMenu.querySelectorAll('.octo-select-opt:not(:disabled):not([hidden])');
         if (items.length) items[items.length - 1].focus();
       } else if (event.key === 'Tab') {
         closeMenu(false);
@@ -373,7 +468,8 @@
 
   window.addEventListener('resize', () => closeMenu(false));
 
-  if (document.body) {
+  function startObserver() {
+    if (!document.body) return;
     const domObserver = new MutationObserver((mutations) => {
       for (const m of mutations) {
         for (const node of m.addedNodes) {
@@ -388,9 +484,27 @@
     });
     domObserver.observe(document.body, { childList: true, subtree: true });
     scanSelects(document);
-  } else {
-    document.addEventListener('DOMContentLoaded', () => scanSelects(document));
   }
 
+  if (document.body) {
+    startObserver();
+  } else {
+    document.addEventListener('DOMContentLoaded', startObserver);
+  }
+
+  (window.octo || window.octoPlugins)?.onI18n?.(() => {
+    setTimeout(() => {
+      for (const s of ALL_SELECTS) {
+        if (s.isConnected) syncRecord(s);
+        else ALL_SELECTS.delete(s);
+      }
+    }, 0);
+  });
+
   window.octoEnhanceSelects = scanSelects;
+  window.octoCloseSelectMenu = () => closeMenu(false);
+  window.octoFocusSelect = (select) => {
+    const rec = select ? RECORDS.get(select) : null;
+    (rec ? rec.trigger : select)?.focus?.();
+  };
 })();

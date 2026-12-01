@@ -1,5 +1,6 @@
 'use strict';
 
+const dns = require('node:dns');
 const https = require('node:https');
 const net = require('node:net');
 const logger = require('./logger');
@@ -50,16 +51,7 @@ function track(socket) {
   socket.once('close', () => sockets.delete(socket));
 }
 
-/** В обычной жизни пропускаем только HTTPS и не-локальные IP; в тестах нужен свой порт. */
-function isPrivateHost(host) {
-  const lower = String(host || '').toLowerCase();
-  if (lower === 'localhost' || lower === '::1' || lower === '::') return true;
-  if (/^fe80:/i.test(lower) || /^fc[0-9a-f]{2}:/i.test(lower) || /^fd[0-9a-f]{2}:/i.test(lower)) {
-    return true;
-  }
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
-  if (!m) return false;
-  const [a, b] = [Number(m[1]), Number(m[2])];
+function isPrivateIpv4Octets(a, b) {
   return (
     a === 0 ||
     a === 10 ||
@@ -67,8 +59,73 @@ function isPrivateHost(host) {
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127)
+    (a === 100 && b >= 64 && b <= 127) ||
+    a >= 224
   );
+}
+
+function parseIpv6Groups(ip) {
+  const clean = ip.split('%')[0];
+  let work = clean;
+  const lastColon = work.lastIndexOf(':');
+  const tail = lastColon >= 0 ? work.slice(lastColon + 1) : '';
+  if (tail.includes('.')) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(tail);
+    if (!m) return null;
+    const nums = m.slice(1).map(Number);
+    if (nums.some((n) => n > 255)) return null;
+    const hi = ((nums[0] << 8) | nums[1]).toString(16);
+    const lo = ((nums[2] << 8) | nums[3]).toString(16);
+    work = `${work.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = work.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || missing < 0) return null;
+  const full = [...left, ...Array(missing).fill('0'), ...right];
+  const groups = full.map((part) => parseInt(part, 16));
+  if (groups.length !== 8 || groups.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) {
+    return null;
+  }
+  return groups;
+}
+
+/** В обычной жизни пропускаем только HTTPS и не-локальные IP; в тестах нужен свой порт. */
+function isPrivateHost(host) {
+  const lower = String(host || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+  if (!lower || lower === 'localhost' || lower.endsWith('.localhost')) return true;
+
+  if (net.isIPv6(lower.split('%')[0])) {
+    const g = parseIpv6Groups(lower);
+    if (!g) return true;
+    const allZero = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+    if (allZero && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+    if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+    if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    if (allZero && (g[5] === 0xffff || g[5] === 0)) {
+      return isPrivateIpv4Octets(g[6] >> 8, g[6] & 0xff);
+    }
+    return false;
+  }
+
+  let candidate = lower;
+  if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$/i.test(lower)) {
+    try {
+      candidate = new URL(`http://${lower}`).hostname;
+    } catch {
+      return true;
+    }
+  }
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(candidate);
+  if (!m) return false;
+  return isPrivateIpv4Octets(Number(m[1]), Number(m[2]));
 }
 
 function allowedTarget(host, targetPort) {
@@ -316,9 +373,30 @@ async function openTunnel(client, host, targetPort, rest) {
   const connectHost = await resolveTargetHost(host);
   if (client.destroyed) return;
 
+  if (process.env.OCTO_E2E !== '1' && isPrivateHost(connectHost)) {
+    logger.warn('dpi', 'blocked resolved private ip', { host });
+    deny(client, 403, 'Forbidden');
+    return;
+  }
+
   const connectOpts = { host: connectHost, port: targetPort };
   // Если DoH не сработал, предпочитаем IPv4: на части провайдеров IPv6 висит.
   if (net.isIP(connectHost) === 0 && !isPrivateHost(connectHost)) connectOpts.family = 4;
+  if (process.env.OCTO_E2E !== '1' && net.isIP(connectHost) === 0) {
+    connectOpts.lookup = (hostname, options, cb) => {
+      dns.lookup(hostname, options, (err, address, family) => {
+        if (err) return cb(err);
+        const blocked = Array.isArray(address)
+          ? address.some((item) => isPrivateHost(item.address))
+          : isPrivateHost(address);
+        if (blocked) {
+          logger.warn('dpi', 'blocked dns private ip', { host: hostname });
+          return cb(Object.assign(new Error('Private IP blocked'), { code: 'EACCES' }));
+        }
+        return cb(null, address, family);
+      });
+    };
+  }
 
   const upstream = net.connect(connectOpts);
   track(upstream);
@@ -342,6 +420,7 @@ async function openTunnel(client, host, targetPort, rest) {
     let fragmenting = false;
     let tlsBuffer = Buffer.alloc(0);
     let expectedRecordBytes = 0;
+    const pendingAfterTls = [];
 
     const flushTls = () => {
       const data = tlsBuffer;
@@ -352,7 +431,13 @@ async function openTunnel(client, host, targetPort, rest) {
       const pieces = buildTlsPieces(data);
       void writePieces(upstream, pieces).then(() => {
         fragmenting = false;
-        if (!client.destroyed && !upstream.destroyed) client.resume();
+        if (client.destroyed || upstream.destroyed) return;
+        let ok = true;
+        while (pendingAfterTls.length && !upstream.destroyed) {
+          const nextChunk = pendingAfterTls.shift();
+          if (nextChunk && nextChunk.length && !upstream.write(nextChunk)) ok = false;
+        }
+        if (ok && !client.destroyed && !upstream.destroyed) client.resume();
       });
     };
 
@@ -382,7 +467,13 @@ async function openTunnel(client, host, targetPort, rest) {
         return;
       }
 
-      if (!upstream.write(chunk) && !fragmenting) client.pause();
+      if (fragmenting) {
+        pendingAfterTls.push(chunk);
+        client.pause();
+        return;
+      }
+
+      if (!upstream.write(chunk)) client.pause();
     };
 
     upstream.on('drain', () => {
@@ -419,6 +510,7 @@ async function openTunnel(client, host, targetPort, rest) {
 
 function handleConnection(client) {
   track(client);
+  client.on('error', () => client.destroy());
   client.setNoDelay(true);
   client.setTimeout(CONNECT_TIMEOUT_MS, () => client.destroy());
 
@@ -538,6 +630,8 @@ module.exports = {
   stop,
   activeRules,
   isActive,
+  isPrivateHost,
+  allowedTarget,
   findClientHelloSni,
   buildTlsPieces,
 };

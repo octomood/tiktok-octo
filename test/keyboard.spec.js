@@ -242,6 +242,29 @@ test('редактор горячих клавиш: переназначение
 
     const saved = JSON.parse(fs.readFileSync(path.join(userData, 'octo-state.json'), 'utf8'));
     expect(saved.keymap.profile).toBe('compact');
+
+    const keymapChecks = await app.evaluate(
+      (_electron, modPath) => {
+        const req =
+          process.mainModule?.require || process.getBuiltinModule('module').createRequire(modPath);
+        const km = req(modPath);
+        return {
+          altLeft: km.canonical('alt+left'),
+          f11: km.canonical('f11'),
+          ctrlPlus: km.canonical('Ctrl++'),
+          f0: km.canonical('F0'),
+          protoKey: km.setKeys('toString', 'Ctrl+Q'),
+        };
+      },
+      path.join(__dirname, '..', 'src', 'main', 'keymap'),
+    );
+    expect(keymapChecks).toEqual({
+      altLeft: 'Alt+Left',
+      f11: 'F11',
+      ctrlPlus: 'Ctrl+=',
+      f0: '',
+      protoKey: false,
+    });
   } finally {
     if (app) await app.close();
     fs.rmSync(userData, { recursive: true, force: true });

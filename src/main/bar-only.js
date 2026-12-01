@@ -1,8 +1,7 @@
 'use strict';
 
 const { screen } = require('electron');
-const { ctx, layout, pushState, toast } = require('./app-context');
-const { TITLEBAR_H } = require('./shared');
+const { ctx, layout, pushState, restoreChromeHeight, toast } = require('./app-context');
 const { refreshTrayMenu } = require('./tray');
 
 /**
@@ -37,17 +36,18 @@ function enter() {
   if (win.isFullScreen()) win.setFullScreen(false);
   if (win.isMaximized()) win.unmaximize();
 
+  const barH = Math.round(BAR_H * (ctx.uiScale || 1));
   ctx.barOnly = true;
-  ctx.chromeHeight = BAR_H;
-  win.setMinimumSize(MIN_W, BAR_H);
+  ctx.chromeHeight = barH;
+  win.setMinimumSize(MIN_W, barH);
   win.setAlwaysOnTop(true, 'floating');
 
   const area = screen.getDisplayMatching(win.getBounds()).workArea;
   win.setBounds({
     x: Math.round(area.x + area.width - BAR_W - MARGIN),
-    y: Math.round(area.y + area.height - BAR_H - MARGIN),
+    y: Math.round(area.y + area.height - barH - MARGIN),
     width: BAR_W,
-    height: BAR_H,
+    height: barH,
   });
 
   if (ctx.view) {
@@ -90,7 +90,7 @@ function exit({ silent = false, restore = true } = {}) {
       else win.setBounds(saved.bounds);
     }
 
-    ctx.chromeHeight = TITLEBAR_H;
+    restoreChromeHeight();
     layout();
     win.show();
     win.focus();

@@ -4,7 +4,9 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { test, expect, _electron: electron } = require('@playwright/test');
+const { createOctoMock } = require('../plugins/sdk/octo-mock.js');
 
 /**
  * Плагин «Полка» в живом Electron:
@@ -142,4 +144,40 @@ test('плагин «Полка»: сохранение, метка, коман�
     server.close();
     fs.rmSync(userData, { recursive: true, force: true });
   }
+});
+
+test('плагин «Полка»: отклоняет внешние ссылки в контекстном меню и чистит CSS при выключении', async () => {
+  const { octo, state, emit } = createOctoMock({ id: 'app.octo.shelf' });
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'plugins', 'shelf', 'index.js'),
+    'utf8',
+  );
+  vm.runInNewContext(source, { octo, URL, console, setTimeout, clearTimeout });
+
+  await emit('activate');
+  await emit('pageReady', { url: 'https://www.tiktok.com/@octo/video/1', title: 'Video 1' });
+  expect(state.namedCss.has('shelf-badge')).toBe(true);
+
+  const saveLink = state.contextItems.get('save-link');
+  expect(saveLink).toBeDefined();
+  await saveLink.run({
+    linkURL: 'https://example.com/external-bio',
+    pageURL: 'https://www.tiktok.com/@octo/video/1',
+    selectionText: 'External',
+  });
+
+  expect(state.notifications.at(-1)).toContain('только страницы TikTok');
+  expect(await octo.storage.get('shelf')).toBeNull();
+
+  await saveLink.run({
+    linkURL: 'https://www.tiktok.com/@octo/video/2?utm_source=test&_r=1',
+    pageURL: 'https://www.tiktok.com/@octo/video/1',
+    selectionText: 'Второй ролик',
+  });
+  const saved = await octo.storage.get('shelf');
+  expect(saved?.items).toHaveLength(1);
+  expect(saved.items[0].url).toBe('https://www.tiktok.com/@octo/video/2');
+
+  await emit('deactivate');
+  expect(state.namedCss.has('shelf-badge')).toBe(false);
 });

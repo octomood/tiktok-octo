@@ -209,6 +209,20 @@ test('бейджи сообщества отображаются у ников �
     await page.evaluate(() => window.octo.cmd('cosmetic', 'user-badges'));
     await expect(creatorBadge).toHaveCount(1);
     await expect(supporterBadge).toHaveCount(1);
+
+    // Прототипные ключи вроде constructor не получают бейдж, а update() удаляет старые значки.
+    await site.evaluate(() => {
+      const protoEl = document.createElement('span');
+      protoEl.id = 'proto-handle-node';
+      protoEl.setAttribute('data-octo-user-handle', 'constructor');
+      protoEl.textContent = 'constructor';
+      document.body.append(protoEl);
+      window.__octoBadges.scan();
+    });
+    await expect(site.locator('#proto-handle-node .octo-user-badge')).toHaveCount(0);
+
+    await site.evaluate(() => window.__octoBadges.update({ users: {}, icons: {}, labels: {} }));
+    await expect(site.locator('.octo-user-badge')).toHaveCount(0);
   } finally {
     if (app) await app.close();
     await new Promise((resolve) => server.close(resolve));

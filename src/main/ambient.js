@@ -1,8 +1,15 @@
 'use strict';
 
 const { screen } = require('electron');
-const { ctx, layout, pushState, setPanelOpen, setPaletteOpen, toast } = require('./app-context');
-const { TITLEBAR_H } = require('./shared');
+const {
+  ctx,
+  layout,
+  pushState,
+  setPanelOpen,
+  setPaletteOpen,
+  restoreChromeHeight,
+  toast,
+} = require('./app-context');
 const find = require('./find');
 
 /**
@@ -34,6 +41,7 @@ function enter() {
 
   normal = {
     bounds: win.getNormalBounds(),
+    maximized: win.isMaximized(),
     fullscreen: win.isFullScreen(),
     alwaysOnTop: win.isAlwaysOnTop(),
     muted: wc && !wc.isDestroyed() ? wc.isAudioMuted() : false,
@@ -57,6 +65,7 @@ function enter() {
   win.setAlwaysOnTop(false);
 
   if (win.isFullScreen()) win.setFullScreen(false);
+  if (win.isMaximized()) win.unmaximize();
   win.setBounds(display.bounds);
   win.setFullScreen(true);
 
@@ -83,10 +92,11 @@ function exit({ silent = false } = {}) {
 
     if (saved) {
       if (saved.fullscreen) win.setFullScreen(true);
+      else if (saved.maximized) win.maximize();
       else win.setBounds(saved.bounds);
     }
 
-    ctx.chromeHeight = TITLEBAR_H;
+    restoreChromeHeight();
     layout();
     setTimeout(layout, 250);
   }

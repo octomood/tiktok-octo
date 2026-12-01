@@ -108,11 +108,16 @@ function hardenPageWorld() {
   // Новые окна и вложенные документы: через них уходят мимо CSP мира.
   deny(window, 'open', 'window.open');
   const frameTags = ['iframe', 'frame', 'frameset', 'object', 'embed', 'portal', 'fencedframe'];
-  const blockedTags = new Set([...frameTags, 'script', 'base', 'meta']);
+  const blockedTags = new Set([...frameTags, 'script', 'base', 'meta', 'link']);
+  const elLocalNameGet = describe(Element.prototype, 'localName')?.get;
+  const attrNameGet = describe(Attr.prototype, 'name')?.get;
+  const attrOwnerGet = describe(Attr.prototype, 'ownerElement')?.get;
   const isBlockedTag = (name) => blockedTags.has(lower(name).split(':').pop());
   const isFrameLike = (element) => {
     try {
-      return Boolean(element) && blockedTags.has(lower(element.localName));
+      if (!element) return false;
+      const local = elLocalNameGet ? apply(elLocalNameGet, element, []) : element.localName;
+      return blockedTags.has(lower(local));
     } catch {
       return false;
     }
@@ -133,21 +138,25 @@ function hardenPageWorld() {
   lockSetter(window.HTMLScriptElement?.prototype, 'src', 'script');
   lockSetter(window.HTMLScriptElement?.prototype, 'text', 'script');
   lockSetter(window.HTMLBaseElement?.prototype, 'href', 'base');
+  lockSetter(window.HTMLLinkElement?.prototype, 'href', 'link');
 
   const createElement = Document.prototype.createElement;
   lock(Document.prototype, 'createElement', {
     writable: false,
     value: function createElementGuarded(name, ...rest) {
-      if (isBlockedTag(name)) fail(`<${lower(name)}>`);
-      return apply(createElement, this, [name, ...rest]);
+      const tag = String(name);
+      if (isBlockedTag(tag)) fail(`<${tag.toLowerCase()}>`);
+      return apply(createElement, this, [tag, ...rest]);
     },
   });
   const createElementNS = Document.prototype.createElementNS;
   lock(Document.prototype, 'createElementNS', {
     writable: false,
     value: function createElementNSGuarded(ns, name, ...rest) {
-      if (isBlockedTag(name)) fail(`<${lower(name)}>`);
-      return apply(createElementNS, this, [ns, name, ...rest]);
+      const tag = String(name);
+      const namespace = ns === null || ns === undefined ? ns : String(ns);
+      if (isBlockedTag(tag)) fail(`<${tag.toLowerCase()}>`);
+      return apply(createElementNS, this, [namespace, tag, ...rest]);
     },
   });
 
@@ -162,9 +171,15 @@ function hardenPageWorld() {
     lock(Element.prototype, key, {
       writable: false,
       value: function guardedAttribute(...args) {
-        const name = key === 'setAttributeNS' ? args[1] : args[0];
-        if (riskyAttr(this, name)) fail(`Атрибут ${lower(name)}`);
-        return apply(original, this, args);
+        const nameIndex = key === 'setAttributeNS' ? 1 : 0;
+        const attrName = String(args[nameIndex]);
+        if (riskyAttr(this, attrName)) fail(`Атрибут ${attrName.toLowerCase()}`);
+        const nextArgs = args.slice();
+        nextArgs[nameIndex] = attrName;
+        if (key === 'setAttributeNS' && nextArgs[0] !== null && nextArgs[0] !== undefined) {
+          nextArgs[0] = String(nextArgs[0]);
+        }
+        return apply(original, this, nextArgs);
       },
     });
   }
@@ -174,7 +189,11 @@ function hardenPageWorld() {
     lock(Element.prototype, key, {
       writable: false,
       value: function guardedAttributeNode(attr) {
-        if (riskyAttr(this, attr?.name || '')) fail('Атрибут');
+        const attrName =
+          attr instanceof Attr && attrNameGet
+            ? String(apply(attrNameGet, attr, []))
+            : String(attr?.name || '');
+        if (riskyAttr(this, attrName)) fail('Атрибут');
         return apply(original, this, [attr]);
       },
     });
@@ -189,7 +208,11 @@ function hardenPageWorld() {
     lock(proto, key, {
       get: original.get,
       set(next) {
-        if (this instanceof Attr && riskyAttr(this.ownerElement, this.name)) fail('Атрибут');
+        if (this instanceof Attr) {
+          const owner = attrOwnerGet ? apply(attrOwnerGet, this, []) : this.ownerElement;
+          const attrName = attrNameGet ? apply(attrNameGet, this, []) : this.name;
+          if (riskyAttr(owner, attrName)) fail('Атрибут');
+        }
         return apply(original.set, this, [next]);
       },
     });
@@ -228,6 +251,12 @@ function ensureScript() {
     } catch {
       /* connect-src 'none': CSP мира действует */
     }
+    try {
+      new Function('return 1')();
+      return 'eval-allowed';
+    } catch {
+      /* script-src 'none': eval тоже заблокирован */
+    }
     if (globalThis[${flag}] === true) return 'ready';
     (${hardenPageWorld.toString()})();
     Object.defineProperty(globalThis, ${flag}, {
@@ -250,18 +279,23 @@ function wrapPageRun(code) {
   const token = crypto.randomUUID();
   const key = JSON.stringify(token);
   const source = `(async () => {
-    const reply = (fields) => Object.assign({ octoPageRun: ${key} }, fields);
+    const assign = Object.assign;
+    const stringify = JSON.stringify;
+    const toStr = String;
+    const reply = (fields) => assign({ octoPageRun: ${key} }, fields);
     if (globalThis[${JSON.stringify(READY_FLAG)}] !== true) return reply({ notReady: true });
     let result;
     try {
-      result = await (() => { ${code} })();
+      result = await (() => {
+        ${code}
+      })();
     } catch (error) {
-      return reply({ error: String((error && error.message) || error) });
+      return reply({ error: toStr((error && error.message) || error) });
     }
     if (result === undefined) return reply({ result: null });
     let json;
     try {
-      json = JSON.stringify(result);
+      json = stringify(result);
     } catch {
       return reply({ error: 'Результат page.run не сериализуется в JSON' });
     }
@@ -394,7 +428,9 @@ async function ensurePageWorld(wc, worldId) {
   const run = () => wc.executeJavaScriptInIsolatedWorld(worldId, [{ code: ensureScript() }]);
   try {
     if (!(await prepareWorld(wc, worldId))) return false;
-    if ((await run()) === 'ready') return true;
+    const status = await run();
+    if (status === 'ready') return true;
+    if (status === 'eval-allowed') return false;
     // Процесс сменился без нашего ведома: выдаём политику заново.
     configured.delete(processIdOf(wc));
     if (!(await requestWorldPolicy(wc, worldId))) return false;

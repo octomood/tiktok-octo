@@ -3,6 +3,8 @@
 const { ctx, pushState, toast } = require('./app-context');
 const { readState, writeState } = require('./store');
 const { evalInPage } = require('./page-eval');
+const { isTikTokUrl } = require('./shared');
+const logger = require('./logger');
 
 /**
  * Настройки плеера, которых нет у сайта: скорость по умолчанию, старт без
@@ -126,6 +128,10 @@ function pageScript(config) {
     // от того, что сайт вернул сам.
     const appliedVolume = new WeakMap();
     const appliedRate = new WeakMap();
+    const volumeGuard = new WeakMap();
+    const directBound = new WeakSet();
+    const handledEvents = new WeakSet();
+    const trackedRefs = [];
     const state = {
       blocked: false,
       graphs: 0,
@@ -136,7 +142,87 @@ function pageScript(config) {
       ticker: null,
     };
 
-    const videos = () => [...document.querySelectorAll('video')];
+    const isMedia = (node) => node instanceof HTMLMediaElement;
+    const isVideo = (node) => node instanceof HTMLVideoElement;
+
+    const SHADOW_CACHE_MS = 2000;
+    let shadowHosts = [];
+    let shadowScanAt = 0;
+
+    const collectShadowHosts = (root, out) => {
+      if (!root || typeof root.querySelectorAll !== 'function') return;
+      const nodes = root.querySelectorAll('*');
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        if (node.shadowRoot) {
+          out.push(node);
+          collectShadowHosts(node.shadowRoot, out);
+        }
+      }
+    };
+
+    const getShadowRoots = () => {
+      const now = Date.now();
+      if (now - shadowScanAt >= SHADOW_CACHE_MS) {
+        const fresh = [];
+        collectShadowHosts(document, fresh);
+        shadowHosts = fresh;
+        shadowScanAt = now;
+      }
+      const roots = [];
+      for (let i = shadowHosts.length - 1; i >= 0; i -= 1) {
+        const host = shadowHosts[i];
+        if (!host || !host.isConnected || !host.shadowRoot) {
+          shadowHosts.splice(i, 1);
+          continue;
+        }
+        roots.push(host.shadowRoot);
+      }
+      return roots;
+    };
+
+    const collectFromRoot = (root, list, seenSet, selector) => {
+      if (!root || typeof root.querySelectorAll !== 'function') return;
+      const found = root.querySelectorAll(selector);
+      for (let i = 0; i < found.length; i += 1) {
+        const item = found[i];
+        if (!seenSet.has(item)) {
+          seenSet.add(item);
+          list.push(item);
+        }
+      }
+      if (root === document) {
+        const roots = getShadowRoots();
+        for (let i = 0; i < roots.length; i += 1) {
+          collectFromRoot(roots[i], list, seenSet, selector);
+        }
+      }
+    };
+
+    const videos = () => {
+      const list = [];
+      collectFromRoot(document, list, new Set(), 'video');
+      return list;
+    };
+
+    const mediaElements = () => {
+      const list = [];
+      const seenSet = new Set();
+      collectFromRoot(document, list, seenSet, 'video, audio');
+      for (let i = trackedRefs.length - 1; i >= 0; i -= 1) {
+        const ref = trackedRefs[i];
+        const item = ref && typeof ref.deref === 'function' ? ref.deref() : ref;
+        if (!item) {
+          trackedRefs.splice(i, 1);
+          continue;
+        }
+        if (!seenSet.has(item)) {
+          seenSet.add(item);
+          list.push(item);
+        }
+      }
+      return list;
+    };
 
     const visible = (video) => {
       if (!video || !video.isConnected) return false;
@@ -144,21 +230,26 @@ function pageScript(config) {
       return rect.width > 40 && rect.height > 40;
     };
 
-    const activeVideo = () =>
-      videos().find((video) => !video.paused && visible(video)) ||
-      videos().find(visible) ||
-      videos()[0] ||
-      null;
+    const activeVideo = () => {
+      const list = videos();
+      return (
+        list.find((video) => !video.paused && visible(video)) ||
+        list.find(visible) ||
+        list[0] ||
+        null
+      );
+    };
 
     /**
      * MediaElementSource для чужого домена без CORS даёт тишину. Поэтому
-     * строим цепочку только там, где браузер не считает медиа «чужим».
+     * строим цепочку только там, где браузер не считает медиа «чужим», и
+     * только когда источник уже известен (иначе можно заглушить будущий src).
      */
-    const allowed = (video) => {
-      const source = video.currentSrc || video.getAttribute('src') || '';
-      if (!source) return true;
+    const allowed = (media) => {
+      const source = media.currentSrc || media.getAttribute('src') || '';
+      if (!source) return false;
       if (/^(?:blob:|data:|mediastream:)/i.test(source)) return true;
-      if (video.crossOrigin) return true;
+      if (media.crossOrigin) return true;
       try {
         return new URL(source, location.href).origin === location.origin;
       } catch (err) {
@@ -167,6 +258,8 @@ function pageScript(config) {
     };
 
     let sharedContext = null;
+    let stopped = false;
+    let resumeHooked = false;
 
     /** Один AudioContext на страницу: несколько медиа-источников хватает. */
     const audioContext = () => {
@@ -177,13 +270,40 @@ function pageScript(config) {
       return sharedContext;
     };
 
+    const ensureRunningContext = () => {
+      const context = audioContext();
+      if (!context) return null;
+      if (context.state === 'suspended') {
+        if (!resumeHooked && typeof context.addEventListener === 'function') {
+          resumeHooked = true;
+          context.addEventListener('statechange', () => {
+            if (!stopped && context.state === 'running') {
+              mediaElements().forEach((media) => apply(media));
+            }
+          });
+        }
+        const resumed = context.resume();
+        if (resumed && typeof resumed.then === 'function') {
+          resumed
+            .then(() => {
+              if (!stopped && context.state === 'running') {
+                mediaElements().forEach((media) => apply(media));
+              }
+            })
+            .catch(() => {});
+        }
+        if (context.state === 'suspended') return null;
+      }
+      return context;
+    };
+
     const buildGraph = (video) => {
       const existing = graphs.get(video);
       if (existing) return existing;
       if (!allowed(video)) return null;
 
       try {
-        const context = audioContext();
+        const context = ensureRunningContext();
         if (!context) return null;
         const source = context.createMediaElementSource(video);
         const low = context.createBiquadFilter();
@@ -264,11 +384,15 @@ function pageScript(config) {
       entry.high.gain.value = bands[2];
     };
 
-    /** Аудиовыход: у Web Audio-цепочки свой выход, у обычного видео — свой. */
-    const applySink = (video, entry) => {
+    /** Аудиовыход: у Web Audio-цепочки свой выход, у обычного элемента — свой. */
+    const applySink = (media, entry) => {
       const sink = typeof current.sinkId === 'string' ? current.sinkId : '';
-      const target = entry ? entry.context : video;
+      const target = entry ? entry.context : media;
       if (!target || typeof target.setSinkId !== 'function') return;
+      if (target.__octoSink === undefined && sink === '') {
+        target.__octoSink = '';
+        return;
+      }
       if (target.__octoSink === sink) return;
       target.__octoSink = sink;
       try {
@@ -298,27 +422,32 @@ function pageScript(config) {
     const halt = () => {
       state.done = true;
       state.haltedUntil = Date.now() + HALT_MS;
-      videos().forEach((video) => {
+      mediaElements().forEach((media) => {
         try {
-          video.pause();
+          media.pause();
         } catch (err) {
           /* элемент уже выгружен */
         }
       });
     };
 
-    const apply = (video) => {
-      if (!video) return;
+    const apply = (media, forceSpeed = false) => {
+      if (!media) return;
 
+      const targetSpeed = Number(current.speed) || 1;
+      const customSpeed = Math.abs(targetSpeed - 1) > 0.001;
+      const shouldApplySpeed = forceSpeed || (customSpeed && Boolean(current.stickySpeed));
+      // При скорости по умолчанию (1×) или с выключенным закреплением не
+      // перебиваем встроенное меню скорости TikTok (0.75x–2.0x) и удержание 2×.
       // Пишем скорость только при реальном отличии. Лишняя запись playbackRate
       // перезапускает видео-конвейер: на Linux звук продолжается, а кадры
       // замирают на первой секунде.
-      if (Math.abs(video.playbackRate - current.speed) > 0.001) {
+      if (shouldApplySpeed && Math.abs(media.playbackRate - targetSpeed) > 0.001) {
         try {
-          appliedRate.set(video, current.speed);
-          video.playbackRate = current.speed;
+          appliedRate.set(media, targetSpeed);
+          media.playbackRate = targetSpeed;
         } catch (err) {
-          /* некоторые видео запрещают смену скорости */
+          /* некоторые медиа запрещают смену скорости */
         }
       }
 
@@ -327,8 +456,8 @@ function pageScript(config) {
       const needsGraph = volume > 1.001 || current.equalizer !== 'off' || Boolean(current.mono);
       if (!needsGraph) state.blocked = false;
 
-      let entry = graphs.get(video) || null;
-      if (!entry && needsGraph) entry = buildGraph(video);
+      let entry = graphs.get(media) || null;
+      if (!entry && needsGraph) entry = buildGraph(media);
 
       const factor = fadeFactor();
       if (entry) {
@@ -336,28 +465,30 @@ function pageScript(config) {
         applyEq(entry, current.equalizer);
         const target = volume * factor;
         if (Math.abs(entry.gain.gain.value - target) > 0.001) entry.gain.gain.value = target;
-        if (Math.abs(video.volume - 1) > 0.001) {
-          video.volume = 1;
-          appliedVolume.set(video, 1);
+        if (Math.abs(media.volume - 1) > 0.001) {
+          appliedVolume.set(media, 1);
+          media.volume = 1;
         }
         if (entry.context.state === 'suspended') {
           const resumed = entry.context.resume();
           if (resumed && typeof resumed.catch === 'function') resumed.catch(() => {});
         }
-        applySink(video, entry);
+        applySink(media, entry);
       } else {
-        if (needsGraph) state.blocked = true;
+        const hasSource = Boolean(media.currentSrc || media.getAttribute('src'));
+        const suspended = Boolean(sharedContext && sharedContext.state === 'suspended');
+        if (needsGraph && hasSource && (!allowed(media) || !suspended)) state.blocked = true;
         const target = Math.min(1, volume) * factor;
-        if (Math.abs(video.volume - target) > 0.001) {
-          video.volume = target;
-          appliedVolume.set(video, target);
+        if (Math.abs(media.volume - target) > 0.001) {
+          appliedVolume.set(media, target);
+          media.volume = target;
         }
-        applySink(video, null);
+        applySink(media, null);
       }
 
-      if (video.loop !== Boolean(current.loop)) video.loop = Boolean(current.loop);
-      if (state.haltedUntil > Date.now() && !video.paused) video.pause();
-      applyPicture(video);
+      if (media.loop !== Boolean(current.loop)) media.loop = Boolean(current.loop);
+      if (state.haltedUntil > Date.now() && !media.paused) media.pause();
+      if (isVideo(media)) applyPicture(media);
     };
 
     // --- Картинка: фильтр и кадрирование -----------------------------------
@@ -631,6 +762,8 @@ function pageScript(config) {
     };
 
     const onEnded = (event) => {
+      if (handledEvents.has(event)) return;
+      handledEvents.add(event);
       const video = event.target;
       if (!(video instanceof HTMLVideoElement) || video.loop) return;
 
@@ -657,8 +790,7 @@ function pageScript(config) {
         halt();
         return;
       }
-      const video = activeVideo();
-      if (video) apply(video);
+      mediaElements().forEach((media) => apply(media));
     };
 
     const syncTicker = () => {
@@ -670,20 +802,47 @@ function pageScript(config) {
       }
     };
 
-    const handle = (event) => {
-      const video = event.target;
-      if (!(video instanceof HTMLVideoElement)) return;
+    const resumeAudio = () => {
+      if (stopped || !sharedContext || sharedContext.state !== 'suspended') return;
+      const resumed = sharedContext.resume();
+      if (resumed && typeof resumed.then === 'function') {
+        resumed
+          .then(() => {
+            if (!stopped && sharedContext && sharedContext.state !== 'suspended') {
+              mediaElements().forEach((media) => apply(media));
+            }
+          })
+          .catch(() => {});
+      }
+    };
 
-      if (!seen.has(video)) {
-        seen.add(video);
-        if (current.startMuted && !video.muted) video.muted = true;
+    const handle = (event) => {
+      if (handledEvents.has(event)) return;
+      handledEvents.add(event);
+      const media = event.target;
+      if (!isMedia(media)) return;
+      trackMedia(media);
+
+      if (!seen.has(media)) {
+        seen.add(media);
+        if (current.startMuted && !media.muted) media.muted = true;
       }
 
-      apply(video);
-      ensureCaptions();
-      captionStyles();
-      // Сайт иногда выставляет свою скорость уже после play.
-      setTimeout(() => apply(video), 600);
+      apply(media);
+      if (isVideo(media)) {
+        ensureCaptions();
+        captionStyles();
+      }
+      // Сайт иногда выставляет свою скорость и громкость уже после play.
+      setTimeout(() => apply(media), 600);
+    };
+
+    const reapplyMedia = (event) => {
+      if (handledEvents.has(event)) return;
+      handledEvents.add(event);
+      const media = event.target;
+      if (!isMedia(media)) return;
+      apply(media);
     };
 
     /**
@@ -692,20 +851,42 @@ function pageScript(config) {
      * поэтому «записали → volumechange → записали» не зацикливается.
      */
     const handleVolume = (event) => {
-      const video = event.target;
-      if (!(video instanceof HTMLVideoElement)) return;
-      const own = appliedVolume.get(video);
-      if (own !== undefined && Math.abs(video.volume - own) <= 0.01) return;
-      apply(video);
+      if (handledEvents.has(event)) return;
+      handledEvents.add(event);
+      const media = event.target;
+      if (!isMedia(media)) return;
+      const own = appliedVolume.get(media);
+      if (own !== undefined && Math.abs(media.volume - own) <= 0.01) return;
+      const now = Date.now();
+      let guard = volumeGuard.get(media);
+      if (!guard || now - guard.at > 250) {
+        guard = { at: now, count: 0, timer: null };
+        volumeGuard.set(media, guard);
+      }
+      guard.count += 1;
+      if (guard.count > 10) {
+        if (!guard.timer) {
+          guard.timer = setTimeout(() => {
+            guard.timer = null;
+            guard.count = 0;
+            apply(media);
+          }, 30);
+        }
+        return;
+      }
+      apply(media);
     };
 
     const handleRate = (event) => {
-      if (!current.stickySpeed) return;
-      const video = event.target;
-      if (!(video instanceof HTMLVideoElement)) return;
-      const own = appliedRate.get(video);
-      if (own !== undefined && Math.abs(video.playbackRate - own) <= 0.001) return;
-      if (Math.abs(video.playbackRate - current.speed) > 0.001) apply(video);
+      if (handledEvents.has(event)) return;
+      handledEvents.add(event);
+      const targetSpeed = Number(current.speed) || 1;
+      if (!current.stickySpeed || Math.abs(targetSpeed - 1) <= 0.001) return;
+      const media = event.target;
+      if (!isMedia(media)) return;
+      const own = appliedRate.get(media);
+      if (own !== undefined && Math.abs(media.playbackRate - own) <= 0.001) return;
+      if (Math.abs(media.playbackRate - targetSpeed) > 0.001) apply(media);
     };
 
     const onTimeUpdate = (event) => {
@@ -723,52 +904,136 @@ function pageScript(config) {
       }
     };
 
+    const bindDirect = (media) => {
+      if (directBound.has(media)) return;
+      directBound.add(media);
+      media.addEventListener('play', handle);
+      media.addEventListener('playing', reapplyMedia);
+      media.addEventListener('loadedmetadata', handle);
+      media.addEventListener('loadeddata', reapplyMedia);
+      media.addEventListener('canplay', reapplyMedia);
+      media.addEventListener('volumechange', handleVolume);
+      media.addEventListener('ratechange', handleRate);
+      media.addEventListener('ended', onEnded);
+    };
+
+    const unbindDirect = (media) => {
+      if (!directBound.has(media)) return;
+      directBound.delete(media);
+      media.removeEventListener('play', handle);
+      media.removeEventListener('playing', reapplyMedia);
+      media.removeEventListener('loadedmetadata', handle);
+      media.removeEventListener('loadeddata', reapplyMedia);
+      media.removeEventListener('canplay', reapplyMedia);
+      media.removeEventListener('volumechange', handleVolume);
+      media.removeEventListener('ratechange', handleRate);
+      media.removeEventListener('ended', onEnded);
+    };
+
+    function trackMedia(media) {
+      if (!isMedia(media)) return;
+      const root = typeof media.getRootNode === 'function' ? media.getRootNode() : null;
+      if (!media.isConnected || (root && root !== document)) {
+        if (!directBound.has(media)) {
+          bindDirect(media);
+          trackedRefs.push(typeof WeakRef === 'function' ? new WeakRef(media) : media);
+        }
+      }
+    }
+
+    const origPlay =
+      typeof HTMLMediaElement !== 'undefined' ? HTMLMediaElement.prototype.play : null;
+    if (typeof origPlay === 'function') {
+      HTMLMediaElement.prototype.play = function () {
+        try {
+          if (isMedia(this)) {
+            trackMedia(this);
+            if (!seen.has(this)) {
+              seen.add(this);
+              if (current.startMuted && !this.muted) this.muted = true;
+            }
+            apply(this);
+          }
+        } catch {
+          /* не мешаем запуску воспроизведения */
+        }
+        return origPlay.apply(this, arguments);
+      };
+    }
+
     document.addEventListener('play', handle, true);
+    document.addEventListener('playing', reapplyMedia, true);
     document.addEventListener('loadedmetadata', handle, true);
+    document.addEventListener('loadeddata', reapplyMedia, true);
+    document.addEventListener('canplay', reapplyMedia, true);
     document.addEventListener('volumechange', handleVolume, true);
     document.addEventListener('ratechange', handleRate, true);
     document.addEventListener('timeupdate', onTimeUpdate, true);
     document.addEventListener('ended', onEnded, true);
+    document.addEventListener('pointerdown', resumeAudio, true);
+    document.addEventListener('keydown', resumeAudio, true);
 
     window.__octoPlayer = {
       update(configuration) {
+        const prevSpeed = Number(current.speed) || 1;
+        const nextSpeed =
+          configuration.speed === undefined ? prevSpeed : Number(configuration.speed) || 1;
+        const forceSpeed =
+          Boolean(configuration.forceSpeed) || Math.abs(nextSpeed - prevSpeed) > 0.001;
         const beforeEnds = Number(current.sleepEndsAt) || 0;
         const beforeLeft = current.sleepVideosLeft;
         const beforeStop = Boolean(current.sleepStopAtEnd);
         current = { ...current, ...configuration };
+        delete current.forceSpeed;
 
         if (
-          (Number(current.sleepEndsAt) || 0) !== beforeEnds ||
-          current.sleepVideosLeft !== beforeLeft ||
-          Boolean(current.sleepStopAtEnd) !== beforeStop
+          !configuration.preserveHalt &&
+          ((Number(current.sleepEndsAt) || 0) !== beforeEnds ||
+            current.sleepVideosLeft !== beforeLeft ||
+            Boolean(current.sleepStopAtEnd) !== beforeStop)
         ) {
           state.done = false;
           state.haltedUntil = 0;
         }
+        delete current.preserveHalt;
         state.videosLeft = current.sleepVideosLeft;
+        shadowScanAt = 0;
 
-        document.querySelectorAll('video').forEach((video) => {
-          seen.add(video);
-          if (current.startMuted && !video.muted) video.muted = true;
-          apply(video);
+        mediaElements().forEach((media) => {
+          trackMedia(media);
+          const isNew = !seen.has(media);
+          seen.add(media);
+          if (isNew && current.startMuted && !media.muted) media.muted = true;
+          apply(media, forceSpeed);
         });
         syncTicker();
         captionStyles();
         ensureCaptions();
       },
       stop() {
+        stopped = true;
         clearInterval(state.ticker);
         state.ticker = null;
+        if (typeof origPlay === 'function' && typeof HTMLMediaElement !== 'undefined') {
+          HTMLMediaElement.prototype.play = origPlay;
+        }
         document.removeEventListener('play', handle, true);
+        document.removeEventListener('playing', reapplyMedia, true);
         document.removeEventListener('loadedmetadata', handle, true);
+        document.removeEventListener('loadeddata', reapplyMedia, true);
+        document.removeEventListener('canplay', reapplyMedia, true);
         document.removeEventListener('volumechange', handleVolume, true);
         document.removeEventListener('ratechange', handleRate, true);
         document.removeEventListener('timeupdate', onTimeUpdate, true);
         document.removeEventListener('ended', onEnded, true);
-        document.querySelectorAll('video').forEach((video) => {
-          video.playbackRate = 1;
-          video.loop = false;
+        document.removeEventListener('pointerdown', resumeAudio, true);
+        document.removeEventListener('keydown', resumeAudio, true);
+        mediaElements().forEach((media) => {
+          unbindDirect(media);
+          media.playbackRate = 1;
+          media.loop = false;
         });
+        trackedRefs.length = 0;
         delete window.__octoPlayer;
       },
       nudge(seconds) {
@@ -815,12 +1080,17 @@ function pageScript(config) {
         const video = activeVideo();
         if (!video) return false;
         const duration = Number.isFinite(video.duration) ? video.duration : 0;
+        if (video.readyState === 0 && !(duration > 0)) return false;
         const target = Math.max(0, Number(seconds) || 0);
         try {
           video.currentTime = duration > 0 ? Math.min(duration, target) : target;
         } catch (err) {
           return false;
         }
+        return true;
+      },
+      halt() {
+        halt();
         return true;
       },
       position() {
@@ -847,10 +1117,14 @@ function pageScript(config) {
       },
     };
 
-    document.querySelectorAll('video').forEach((video) => {
-      seen.add(video);
-      if (current.startMuted) video.muted = true;
-      apply(video);
+    const initForceSpeed = Boolean(current.forceSpeed);
+    delete current.forceSpeed;
+    delete current.preserveHalt;
+    mediaElements().forEach((media) => {
+      trackMedia(media);
+      seen.add(media);
+      if (current.startMuted) media.muted = true;
+      apply(media, initForceSpeed);
     });
     syncTicker();
     return 1;
@@ -862,10 +1136,65 @@ function contents() {
   return wc && !wc.isDestroyed() ? wc : null;
 }
 
-function apply() {
+function chatContents() {
+  const wc = ctx.chatView?.webContents;
+  return wc && !wc.isDestroyed() ? wc : null;
+}
+
+function chatPageConfig({ forceSpeed = false } = {}) {
+  return {
+    ...pageConfig(),
+    ...(forceSpeed ? { forceSpeed: true } : {}),
+    sleepEndsAt: 0,
+    sleepStopAtEnd: false,
+    sleepVideosLeft: null,
+    sleepFade: false,
+    captionEnabled: false,
+    abLoop: { a: null, b: null, enabled: false },
+  };
+}
+
+function applyFrames(wc, config, { userGesture = false } = {}) {
+  if (!wc || wc.isDestroyed()) return;
+  const script = pageScript(config);
+  evalInPage(wc, [script], { userGesture });
+
+  let frames = [];
+  try {
+    frames = wc.mainFrame?.framesInSubtree || [];
+  } catch {
+    frames = [];
+  }
+  for (const frame of frames) {
+    if (!frame || frame === wc.mainFrame) continue;
+    const url = frame.url || '';
+    // В чужие фреймы (капча, платёжные виджеты) не лезем.
+    if (!url.startsWith('about:') && !isTikTokUrl(url)) continue;
+    try {
+      frame.executeJavaScript(script, Boolean(userGesture)).catch(() => {});
+    } catch {
+      /* фрейм уже ушёл */
+    }
+  }
+}
+
+function applyChat({ userGesture = false, forceSpeed = false } = {}) {
+  const chatWc = chatContents();
+  if (!chatWc) return;
+  applyFrames(chatWc, chatPageConfig({ forceSpeed }), { userGesture });
+}
+
+function apply({ userGesture = false, forceSpeed = false, preserveHalt = false } = {}) {
   const wc = contents();
-  if (!wc) return;
-  evalInPage(wc, [pageScript(pageConfig())]);
+  if (wc) {
+    const config = {
+      ...pageConfig(),
+      ...(forceSpeed ? { forceSpeed: true } : {}),
+      ...(preserveHalt ? { preserveHalt: true } : {}),
+    };
+    applyFrames(wc, config, { userGesture });
+  }
+  if (ctx.chatOpen) applyChat({ userGesture, forceSpeed });
 }
 
 function withTimeout(promise, ms) {
@@ -881,7 +1210,8 @@ function setSpeed(value) {
   const raw = Number(value) || 1;
   const speed = Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(raw * 4) / 4));
   save({ speed });
-  apply();
+  logger.info('player', 'setSpeed', { speed });
+  apply({ forceSpeed: true });
   pushState();
   try {
     require('./plugins').onPlaybackChange();
@@ -892,12 +1222,14 @@ function setSpeed(value) {
 
 /**
  * Громкость 0…2: сайт не даёт своего ползунка, поэтому задаём её у каждого
- * <video>, а выше 100 % — усилением в Web Audio-цепочке.
+ * <video> и <audio>, а выше 100 % — усилением в Web Audio-цепочке.
  */
 function setVolume(value) {
   const volume = Math.min(MAX_VOLUME, Math.max(0, Number(value) || 0));
-  save({ volume: Math.round(volume * 100) / 100 });
-  apply();
+  const rounded = Math.round(volume * 100) / 100;
+  save({ volume: rounded });
+  logger.throttled('player-volume', 800, 'INFO', 'player', 'setVolume', { volume: rounded });
+  apply({ userGesture: true });
   pushState();
   try {
     require('./plugins').onPlaybackChange();
@@ -910,7 +1242,8 @@ function setVolume(value) {
 function setEqualizer(value) {
   const name = EQUALIZERS.includes(value) ? value : 'off';
   save({ equalizer: name });
-  apply();
+  logger.info('player', 'setEqualizer', { equalizer: name });
+  apply({ userGesture: true });
   pushState();
   toast(EQ_LABELS[name]);
   if (name !== 'off') probeBlocked();
@@ -1024,7 +1357,8 @@ function watchPanel(active) {
 function setSink(value) {
   const sinkId = typeof value === 'string' ? value : '';
   save({ sinkId });
-  apply();
+  logger.info('player', 'setSink', { custom: Boolean(sinkId) });
+  apply({ userGesture: true });
   pushState();
   toast(sinkId ? 'Звук выведен на выбранное устройство' : 'Звук идёт на устройство системы');
 }
@@ -1167,12 +1501,22 @@ function seekPercent(fraction) {
 function seekTo(seconds) {
   const target = Math.max(0, Math.round(Number(seconds) || 0));
   if (!target) return;
+  const startWc = contents();
+  const startUrl = startWc ? startWc.getURL() : '';
   let attempt = 0;
-  const trySeek = () => {
+  const trySeek = async () => {
     attempt += 1;
     const wc = contents();
     if (!wc || wc.isDestroyed()) return;
-    evalInPage(wc, [`window.__octoPlayer && window.__octoPlayer.seekTo(${target})`]);
+    if (startUrl && wc.getURL() !== startUrl) return;
+    const ok = await withTimeout(
+      wc.executeJavaScript(
+        `Boolean(window.__octoPlayer && window.__octoPlayer.seekTo(${target}))`,
+        false,
+      ),
+      1500,
+    ).catch(() => false);
+    if (ok) return;
     if (attempt < 4) setTimeout(trySeek, 900);
   };
   trySeek();
@@ -1187,15 +1531,26 @@ async function probeBlocked() {
   const info = await status();
   if (!info || !info.blocked || blockedNotified) return;
   blockedNotified = true;
+  logger.info('player', 'gain blocked (cross-origin media without CORS)');
   toast('Усиление свыше 100 % недоступно для этого видео');
 }
 
 function toggle(key) {
   if (!BOOLEAN_KEYS.includes(key)) return;
   save({ [key]: !ctx.player[key] });
-  apply();
+  logger.info('player', 'toggle', { key, value: Boolean(ctx.player[key]) });
+  apply({ userGesture: true });
   pushState();
   if (key === 'mono' && ctx.player.mono) probeBlocked();
+}
+
+/** Поставить воспроизведение на паузу и удержать автозапуск при срабатывании таймера сна. */
+function halt() {
+  const wc = contents();
+  if (!wc) return;
+  evalInPage(wc, [
+    `(window.__octoPlayer && window.__octoPlayer.halt()) || document.querySelectorAll('video, audio').forEach((media) => media.pause())`,
+  ]);
 }
 
 /** Пауза при потере фокуса/сворачивании — только если включено. */
@@ -1203,7 +1558,7 @@ function pauseForBackground() {
   if (!ctx.player.pauseOnBlur) return;
   const wc = contents();
   if (!wc) return;
-  evalInPage(wc, [`document.querySelectorAll('video').forEach((video) => video.pause())`]);
+  evalInPage(wc, [`document.querySelectorAll('video, audio').forEach((media) => media.pause())`]);
 }
 
 sync();
@@ -1212,7 +1567,9 @@ module.exports = {
   SPEEDS,
   EQUALIZERS,
   MAX_VOLUME,
+  sync,
   apply,
+  applyChat,
   setSpeed,
   setVolume,
   setEqualizer,
@@ -1232,6 +1589,7 @@ module.exports = {
   seekPercent,
   seekTo,
   toggle,
+  halt,
   pauseForBackground,
   pageConfig,
 };

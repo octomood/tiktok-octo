@@ -436,7 +436,7 @@ octo.onActivate(async () => {
   });
 
   octo.onThemeChange((theme) => {
-    octo.notify('themeChanged:' + theme.palette);
+    octo.notify('themeChanged:' + theme.palette + ':' + typeof theme.amoled);
   });
 
   octo.playback.onChange((st) => {
@@ -523,7 +523,7 @@ octo.onActivate(async () => {
     await run('themeInfo');
     await expect(page.locator('#pageTitle')).toContainText('theme:');
     await page.evaluate(() => window.octo.cmd('themePalette', 'cobalt-ocean'));
-    await expect(page.locator('#pageTitle')).toContainText('themeChanged:cobalt-ocean');
+    await expect(page.locator('#pageTitle')).toContainText('themeChanged:cobalt-ocean:boolean');
 
     // Событие смены скорости плеера.
     await page.evaluate(() => window.octo.cmd('playerSpeed', 2));
@@ -582,6 +582,101 @@ octo.onActivate(async () => {
     // Настройка action.
     await manager.locator('[data-act="settingAction"][data-key="ping_action"]').click();
     await expect(page.locator('#pageTitle')).toContainText('action:ping_action');
+  } finally {
+    if (app) await app.close();
+    fs.rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test('выключение установленного плагина запускает onDeactivate и сохраняет enabled: false', async () => {
+  test.setTimeout(60_000);
+  const { createZip } = require('../src/main/plugins/zip');
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'octo-api-deactivate-'));
+  const pluginFile = path.join(userData, 'deactivate.octoplugin');
+  fs.writeFileSync(
+    pluginFile,
+    createZip(
+      new Map([
+        [
+          'plugin.json',
+          JSON.stringify({
+            id: 'app.octo.deactivate',
+            name: 'Deactivate test',
+            version: '1.0.0',
+            apiVersion: 1,
+            minAppVersion: '0.5.0',
+            description: 'Проверка onDeactivate и enabled: false',
+            author: { name: 'octo' },
+            license: 'MIT',
+            main: 'index.js',
+            permissions: ['page:css'],
+          }),
+        ],
+        [
+          'index.js',
+          `'use strict';
+octo.onActivate(async () => {
+  await octo.storage.set('activeSeen', true);
+});
+octo.onDeactivate(async () => {
+  await octo.storage.set('deactivated', true);
+});
+`,
+        ],
+      ]),
+    ),
+  );
+
+  let app;
+  try {
+    app = await electron.launch({
+      args: [path.join(__dirname, '..'), '--no-sandbox'],
+      env: {
+        ...process.env,
+        OCTO_E2E: '1',
+        OCTO_USER_DATA: userData,
+        OCTO_HOME_URL: 'about:blank',
+      },
+    });
+    await app.firstWindow();
+    const page = await waitForWindow(
+      app,
+      (candidate) => candidate.url().endsWith('/index.html'),
+      'полоса заголовка',
+    );
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, pluginFile);
+
+    const installPromise = page.evaluate(() => window.octoPlugins.action('installFile'));
+    await expect(page.locator('#appDialog')).toBeVisible();
+    await page.locator('#appDialogActions button', { hasText: 'Установить' }).click();
+    await expect(page.locator('#appDialog')).toBeHidden();
+    expect(await installPromise).toMatchObject({ ok: true });
+
+    await waitForWindow(
+      app,
+      (candidate) => candidate.url().startsWith('octo-plugin://app.octo.deactivate/'),
+      'хост установленного плагина',
+    );
+
+    const toggled = await page.evaluate(() =>
+      window.octoPlugins.action('toggle', { id: 'app.octo.deactivate', enabled: false }),
+    );
+    expect(toggled).toMatchObject({ ok: true });
+
+    const pluginsStateFile = path.join(userData, 'plugins-state.json');
+    await expect
+      .poll(() => {
+        if (!fs.existsSync(pluginsStateFile)) return null;
+        return JSON.parse(fs.readFileSync(pluginsStateFile, 'utf8')).plugins?.[
+          'app.octo.deactivate'
+        ];
+      })
+      .toMatchObject({
+        enabled: false,
+        storage: { activeSeen: true, deactivated: true },
+      });
   } finally {
     if (app) await app.close();
     fs.rmSync(userData, { recursive: true, force: true });

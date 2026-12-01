@@ -2,9 +2,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const { ctx, pushState, toast } = require('./app-context');
 const { readState, writeState } = require('./store');
+const { showSaveDialog } = require('./dialogs');
 
 /**
  * GIF из текущего ролика.
@@ -25,6 +26,27 @@ let settings = { ...DEFAULTS };
 let worker = null;
 let pending = null;
 let busy = false;
+let idleTimer = null;
+
+function finishPending(result) {
+  const finish = pending;
+  pending = null;
+  if (typeof finish === 'function') finish(result);
+}
+
+function dispose() {
+  clearTimeout(idleTimer);
+  idleTimer = null;
+  if (worker && !worker.isDestroyed()) {
+    try {
+      worker.close();
+    } catch {
+      /* окно уже закрывается */
+    }
+  }
+  worker = null;
+  finishPending({ ok: false, error: 'closed' });
+}
 
 function readSettings() {
   const saved = readState().gif;
@@ -147,9 +169,11 @@ function captureScript(config) {
 }
 
 function ensureWorker() {
+  clearTimeout(idleTimer);
+  idleTimer = null;
   if (worker && !worker.isDestroyed()) return worker;
 
-  worker = new BrowserWindow({
+  const created = new BrowserWindow({
     show: false,
     width: 360,
     height: 240,
@@ -162,14 +186,19 @@ function ensureWorker() {
       backgroundThrottling: false,
     },
   });
-  worker.loadFile(path.join(__dirname, '../renderer/gif-worker.html'));
-  worker.on('closed', () => {
-    worker = null;
-    const finish = pending;
-    pending = null;
-    if (typeof finish === 'function') finish({ ok: false, error: 'closed' });
+  worker = created;
+  created.on('closed', () => {
+    if (worker === created) worker = null;
+    finishPending({ ok: false, error: 'closed' });
   });
-  return worker;
+  created.webContents.once('render-process-gone', () => {
+    if (worker === created) worker = null;
+    finishPending({ ok: false, error: 'crashed' });
+  });
+  created.loadFile(path.join(__dirname, '../renderer/gif-worker.html')).catch(() => {
+    finishPending({ ok: false, error: 'load-failed' });
+  });
+  return created;
 }
 
 function saveGif(buffer) {
@@ -187,18 +216,18 @@ function saveGif(buffer) {
     return file;
   }
 
-  return dialog
-    .showSaveDialog(ctx.win, {
-      title: 'Сохранить GIF',
-      defaultPath: path.join(app.getPath('downloads'), name),
-      filters: [{ name: 'GIF', extensions: ['gif'] }],
-    })
-    .then((result) => {
-      if (result.canceled || !result.filePath) return null;
-      fs.writeFileSync(result.filePath, buffer);
-      toast('GIF сохранён');
-      return result.filePath;
-    });
+  const parent = ctx.win && !ctx.win.isDestroyed() ? ctx.win : undefined;
+  const opts = {
+    title: 'Сохранить GIF',
+    defaultPath: path.join(app.getPath('downloads'), name),
+    filters: [{ name: 'GIF', extensions: ['gif'] }],
+  };
+  return (parent ? showSaveDialog(parent, opts) : showSaveDialog(opts)).then((result) => {
+    if (result.canceled || !result.filePath) return null;
+    fs.writeFileSync(result.filePath, buffer);
+    toast('GIF сохранён');
+    return result.filePath;
+  });
 }
 
 async function exportGif() {
@@ -209,6 +238,8 @@ async function exportGif() {
   const wc = ctx.view?.webContents;
   if (!wc || wc.isDestroyed()) return null;
 
+  clearTimeout(idleTimer);
+  idleTimer = null;
   busy = true;
   try {
     toast('Снимаю кадры для GIF…');
@@ -250,7 +281,9 @@ async function exportGif() {
       };
 
       const view = ensureWorker();
-      const send = () => view.webContents.send('octo:gif-job', captured);
+      const send = () => {
+        if (!view.isDestroyed()) view.webContents.send('octo:gif-job', captured);
+      };
       if (view.webContents.isLoading()) view.webContents.once('did-finish-load', send);
       else send();
     });
@@ -268,14 +301,17 @@ async function exportGif() {
     }
   } finally {
     busy = false;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => dispose(), 30_000);
+    if (typeof idleTimer.unref === 'function') idleTimer.unref();
   }
 }
 
 ipcMain.on('octo:gif-done', (event, result) => {
   if (!worker || worker.isDestroyed() || event.sender !== worker.webContents) return;
-  if (typeof pending === 'function') pending(result);
+  finishPending(result);
 });
 
 sync();
 
-module.exports = { exportGif, setDuration, setFps, setWidth, sync };
+module.exports = { exportGif, setDuration, setFps, setWidth, sync, dispose };

@@ -19,7 +19,7 @@ const MAX_CSS = 256 * 1024;
 const MAX_JS = 64 * 1024;
 const WORLD_ID = 4242;
 
-let cssKey = null;
+const cssKeys = new WeakMap();
 
 function readSettings() {
   const saved = readState().customCode;
@@ -55,14 +55,13 @@ function publish() {
   pushState();
 }
 
-function removeCss(wc) {
-  if (!cssKey || !wc || wc.isDestroyed()) {
-    cssKey = null;
-    return;
-  }
-  const key = cssKey;
-  cssKey = null;
-  wc.removeInsertedCSS(key).catch(() => {
+async function removeCss(wc) {
+  if (!wc) return;
+  const key = cssKeys.get(wc);
+  if (!key) return;
+  cssKeys.delete(wc);
+  if (wc.isDestroyed()) return;
+  await wc.removeInsertedCSS(key).catch(() => {
     /* документ уже сменился */
   });
 }
@@ -83,16 +82,17 @@ async function applyNow() {
   if (!wc || wc.isDestroyed()) return;
   const settings = readSettings();
 
-  removeCss(wc);
+  await removeCss(wc);
   if (!settings.enabled) return;
   // Безопасный режим: чужой код не исполняем до явного выхода из него.
   if (require('./resilience').isSafeMode()) return;
 
   if (settings.css.trim()) {
     try {
-      cssKey = await wc.insertCSS(settings.css, { cssOrigin: 'user' });
+      const key = await wc.insertCSS(settings.css, { cssOrigin: 'user' });
+      if (key && !wc.isDestroyed()) cssKeys.set(wc, key);
     } catch {
-      cssKey = null;
+      cssKeys.delete(wc);
     }
   }
 

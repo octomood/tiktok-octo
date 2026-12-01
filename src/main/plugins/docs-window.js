@@ -80,6 +80,11 @@ function openPage(page = 'index.html') {
     if (/^https:\/\//i.test(url)) openExternal(url);
   });
 
+  win.webContents.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+    if (!isMainFrame || docsUrl(url)) return;
+    event.preventDefault();
+  });
+
   win.once('ready-to-show', () => {
     if (!win || win.isDestroyed()) return;
     win.show();

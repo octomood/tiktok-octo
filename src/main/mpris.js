@@ -19,7 +19,7 @@ let positionPending = false;
 let lastMeta = { title: '', artist: '', art: '', duration: 0 };
 let lastPosition = 0;
 
-const PAUSE_ALL_JS = 'document.querySelectorAll("video").forEach((video) => video.pause())';
+const PAUSE_ALL_JS = 'document.querySelectorAll("video, audio").forEach((node) => node.pause())';
 
 const PLAY_ACTIVE_JS = `(() => {
   const videos = [...document.querySelectorAll('video')];
@@ -151,7 +151,8 @@ function seekTo(seconds) {
         }) || videos[0];
       if (!video) return;
       try {
-        const limit = Number.isFinite(video.duration) ? video.duration : ${target};
+        const limit =
+          Number.isFinite(video.duration) && video.duration > 0 ? video.duration : ${target};
         video.currentTime = Math.min(limit, ${target});
       } catch (err) {
         /* видео не допускает перемотку */
@@ -347,9 +348,8 @@ function initMpris() {
   });
 
   player.on('raise', () => {
-    if (!ctx.win) return;
-    ctx.win.show();
-    ctx.win.focus();
+    if (ctx.win && !ctx.win.isDestroyed()) require('./tray').showWindow();
+    else require('./window').createWindow();
   });
 
   player.on('quit', () => {
@@ -360,8 +360,20 @@ function initMpris() {
   scheduleMetadata(1200);
 }
 
+function stop() {
+  if (metadataTimer) {
+    clearTimeout(metadataTimer);
+    metadataTimer = null;
+  }
+  if (positionTimer) {
+    clearInterval(positionTimer);
+    positionTimer = null;
+  }
+  player = null;
+}
+
 function isActive() {
   return Boolean(player);
 }
 
-module.exports = { initMpris, setPlaying, setTitle, scheduleMetadata, isActive };
+module.exports = { initMpris, setPlaying, setTitle, scheduleMetadata, isActive, stop };

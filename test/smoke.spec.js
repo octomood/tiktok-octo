@@ -223,12 +223,15 @@ test('окно, команды, поиск и панель функций', asyn
       'data-value',
       'dark',
     );
+    await expect(page.locator('#octoSelectMenu .octo-select-opt[data-value="light"]')).toHaveCount(
+      0,
+    );
     await page.keyboard.press('Escape');
     await expect(page.locator('#octoSelectMenu')).toBeHidden();
     await expect(page.locator('#panel')).toBeVisible();
     await themeTrigger.click();
-    await page.locator('#octoSelectMenu .octo-select-opt[data-value="light"]').click();
-    await expect(page.locator('#themeModeSelect')).toHaveValue('light');
+    await page.locator('#octoSelectMenu .octo-select-opt[data-value="system"]').click();
+    await expect(page.locator('#themeModeSelect')).toHaveValue('system');
     await expect(page.locator('#octoSelectMenu')).toBeHidden();
     await themeTrigger.click();
     await page.locator('#octoSelectMenu .octo-select-opt[data-value="dark"]').click();

@@ -13,7 +13,8 @@
 (() => {
   const bridge = window.octo || window.octoPlugins || {};
   const ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
-  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'CODE', 'KBD', 'PRE']);
+  const SKIP_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'CODE', 'PRE']);
+  const SKIP_ATTR_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT']);
 
   let lang = 'ru';
   let dir = 'ltr';
@@ -78,6 +79,12 @@
     return text ? textSources.get(text) || text.nodeValue || '' : '';
   }
 
+  /** Русский исходник атрибута: позволяет не переводить повторно уже переведённую подпись. */
+  function attrSourceOf(element, attr) {
+    if (!element || element.nodeType !== 1) return '';
+    return attrSources.get(element)?.get(attr) || element.getAttribute(attr) || '';
+  }
+
   function translate(source) {
     if (lang === 'ru' || !source) return source;
     const current = { exact: currentCompiled.exact, patterns };
@@ -87,7 +94,13 @@
     }
     if (value === null) return source;
     if (source.includes('TikTok Octo')) {
-      value = value.replace(/TikTok\s+[^\s.,:;!?)«»]+/u, 'TikTok Octo');
+      value = value
+        .replace(/TikTok-octo(?![a-z])/giu, 'TikTok-Octo')
+        .replace(/TikTok\s+octo(?![a-z])/giu, 'TikTok Octo')
+        .replace(
+          /TikTok\s+(?:(?:de|d'|of|del)\s+)?(?:oct\.?|okt\.?|october|oktober|outubro|octubre|octobre|ottobre)(?![a-z])/giu,
+          'TikTok Octo',
+        );
     }
     return value;
   }
@@ -99,16 +112,23 @@
     return String(text).replace(/\s+/g, ' ').trim();
   }
 
-  function skipped(node) {
+  function skippedText(node) {
     const element = node.nodeType === 1 ? node : node.parentElement;
     if (!element) return true;
-    if (SKIP_TAGS.has(element.tagName)) return true;
+    if (SKIP_TEXT_TAGS.has(element.tagName)) return true;
+    return Boolean(element.closest('[data-i18n-skip]'));
+  }
+
+  function skippedAttr(node) {
+    const element = node.nodeType === 1 ? node : node.parentElement;
+    if (!element) return true;
+    if (SKIP_ATTR_TAGS.has(element.tagName)) return true;
     return Boolean(element.closest('[data-i18n-skip]'));
   }
 
   function translateTextNode(node, force) {
     if (!node || node.nodeType !== 3) return;
-    if (skipped(node)) return;
+    if (skippedText(node)) return;
 
     const raw = node.nodeValue;
     if (!raw || !raw.trim()) return;
@@ -134,11 +154,14 @@
   }
 
   function translateAttribute(element, attr, force) {
-    if (!element || element.nodeType !== 1 || skipped(element)) return;
+    if (!element || element.nodeType !== 1 || skippedAttr(element)) return;
     if (
       element.hasAttribute('data-octo-custom-tooltip') &&
-      (attr === 'title' || attr === 'aria-label' || attr === 'placeholder')
+      (attr === 'title' || attr === 'aria-label')
     ) {
+      return;
+    }
+    if (element.hasAttribute('data-octo-custom-placeholder') && attr === 'placeholder') {
       return;
     }
     const raw = element.getAttribute(attr);
@@ -171,13 +194,14 @@
   }
 
   function scan(root, force = false) {
-    if (!root || skipped(root)) return;
+    if (!root) return;
 
     if (root.nodeType === 3) {
       translateTextNode(root, force);
       return;
     }
     if (root.nodeType !== 1 && root.nodeType !== 9) return;
+    if (root.nodeType === 1 && skippedAttr(root)) return;
 
     if (root.nodeType === 1) {
       for (const attr of ATTRS) translateAttribute(root, attr, force);
@@ -189,7 +213,7 @@
       if (node.nodeType === 3) {
         translateTextNode(node, force);
       } else if (node.nodeType === 1) {
-        if (!skipped(node)) {
+        if (!skippedAttr(node)) {
           for (const attr of ATTRS) translateAttribute(node, attr, force);
         }
       }
@@ -233,14 +257,40 @@
     if (observer) return;
     observer = new MutationObserver((mutations) => {
       if (reapplying) return;
-      for (const mutation of mutations) {
-        if (mutation.type === 'characterData') {
-          translateTextNode(mutation.target, false);
-        } else if (mutation.type === 'attributes') {
-          translateAttribute(mutation.target, mutation.attributeName, false);
-        } else if (mutation.type === 'childList') {
-          for (const node of mutation.addedNodes) scan(node, false);
+      const seenText = new Set();
+      const seenAttrs = new Map();
+      const seenAdded = new Set();
+      reapplying = true;
+      try {
+        for (const mutation of mutations) {
+          if (mutation.type === 'characterData') {
+            const node = mutation.target;
+            if (!node || !node.isConnected || seenText.has(node)) continue;
+            seenText.add(node);
+            translateTextNode(node, false);
+          } else if (mutation.type === 'attributes') {
+            const el = mutation.target;
+            const attr = mutation.attributeName;
+            if (!el || !el.isConnected || !attr) continue;
+            let set = seenAttrs.get(el);
+            if (!set) {
+              set = new Set();
+              seenAttrs.set(el, set);
+            }
+            if (set.has(attr)) continue;
+            set.add(attr);
+            translateAttribute(el, attr, false);
+          } else if (mutation.type === 'childList') {
+            for (const node of mutation.addedNodes) {
+              if (!node || !node.isConnected || seenAdded.has(node)) continue;
+              seenAdded.add(node);
+              scan(node, false);
+            }
+          }
         }
+      } finally {
+        observer?.takeRecords();
+        reapplying = false;
       }
     });
     observer.observe(document.documentElement, {
@@ -255,6 +305,7 @@
   window.octoI18n = {
     translate,
     source: sourceOf,
+    attrSource: attrSourceOf,
     set: setI18n,
     refresh: () => setI18n({ lang, dir, dict, fallback }),
     current: () => ({ lang, dir }),

@@ -138,6 +138,19 @@ test('фильтры: слово в ролике перелистывает ле
     await site.evaluate(feedItemWithLink('#кот', 'https://www.tiktok.com/@bob/video/1'));
     await expect.poll(() => site.evaluate(() => window.__filterClicks), { timeout: 6000 }).toBe(2);
 
+    // Переиспользуемый DOM-контейнер с изменившимся описанием проверяется повторно.
+    await site.evaluate(() => {
+      const reused = document.querySelector('[data-e2e="recommend-list-item-container"]');
+      const caption = reused?.querySelector('span');
+      if (caption) caption.textContent = '#котики без совпадения';
+      window.__octoFilters.tick();
+      if (caption) caption.textContent = 'Новое слово #кот';
+    });
+    await page.evaluate(() =>
+      window.octo.cmd('filtersSet', { keywords: '', hashtags: '#кот', authors: '' }),
+    );
+    await expect.poll(() => site.evaluate(() => window.__filterClicks), { timeout: 6000 }).toBe(3);
+
     await page.evaluate(() => window.octo.cmd('filtersToggle'));
     await expect(page.locator('#rowFilters')).toHaveAttribute('aria-checked', 'false');
   } finally {

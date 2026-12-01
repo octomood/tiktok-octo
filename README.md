@@ -46,7 +46,7 @@ floating mini player and desktop shortcuts that make sense.
 |                                              |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | :------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **🎨&nbsp; MD3 Expressive UI**               | Tonal pill containers, grouped rounded lists, spring motion physics, expressive sliders, custom dropdowns (`md3-select`) and wavy progress indicators across the title bar, Settings overlay, Plugin Manager, Download Manager, Annotator, Wizard and Updater.                                                                                                                                                                                                                                                   |
-| **🌈&nbsp; 20 palettes &amp; custom colors** | **Octo Lavender** by default, 19 curated MD3 schemes, a **custom color picker** (any primary color with optional secondary, tertiary, surface, and text overrides), and an experimental **iridescent color-shift** mode with hue presets, custom hue bounds, and speed control in **Settings → Experimental** across dark, light, **System**, and true-black **AMOLED** modes.                                                                                                                                   |
+| **🌈&nbsp; 20 palettes &amp; custom colors** | **Octo Lavender** by default, 19 curated MD3 schemes, a **custom color picker** (any primary color with optional secondary, tertiary, surface, and text overrides), and an experimental **iridescent color-shift** mode with hue presets, custom hue bounds, and speed control in **Settings → Experimental** across dark, **System**, and true-black **AMOLED** modes.                                                                                                                                          |
 | **🧩&nbsp; Component customizer**            | Per-component customization in **Settings → Appearance → Components**: add and remove custom buttons on the top bar (for app commands, TikTok links, or plugins), toggle built-in top bar items, and customize every element on every app page (side menu, all Settings tabs, Plugin Manager, popovers, dialogs, and standalone windows) via page/element picker or click-to-select — overriding labels, tooltips, icons (SVG set, emoji, or image file), colors, fonts, sizes, radius, opacity, and visibility. |
 | **✨&nbsp; Material 3 on tiktok.com**        | Tabs, buttons, navigation rail, search bar, cards, comments, chat, dialogs, Business Suite, subframes and Shadow DOM match your chosen MD3 palette. Switch back to stock TikTok anytime in **Settings → Tweaks**.                                                                                                                                                                                                                                                                                                |
 | **🔤&nbsp; Shell &amp; site fonts**          | **Google Sans Medium** by default in the shell, with presets, any system font by name, or your own `.ttf` / `.otf` / `.woff` / `.woff2` file; `Inter` is applied cleanly across site text without touching SVG icons.                                                                                                                                                                                                                                                                                            |
@@ -91,7 +91,7 @@ Joined buttons in the site skin have pill-shaped outer edges and 6px inner corne
 | :------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **🧩&nbsp; Sandboxed plugins**         | Modal **Plugins** manager (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>): local `.octoplugin` installs, permissions, static audit, Ed25519 signing, "official" label, tamper checks, logs and rollback. SDK with types/mock, ES modules and hot reload. [t.me/octo_plugins](https://t.me/octo_plugins). |
 | **🧪&nbsp; Custom code &amp; filters** | Optional isolated page CSS/JS (off by default with warning and one-click kill switch), plus content filters by words, hashtags and authors.                                                                                                                                                              |
-| **🌐&nbsp; Region, proxy &amp; DPI**   | 12 country presets (`Accept-Language`, `navigator.language`, timezone, geolocation), SOCKS5/HTTP proxy + local VPN proxy discovery, connection latency test and experimental **DPI bypass** (DNS-over-HTTPS + TLS ClientHello SNI splitting).                                                            |
+| **🌐&nbsp; Region, proxy &amp; DPI**   | 230 countries and territories with search (`Accept-Language`, `navigator.language`, timezone, geolocation, TikTok feed region), SOCKS5/HTTP proxy + local VPN proxy discovery, connection latency test and experimental **DPI bypass** (DNS-over-HTTPS + TLS ClientHello SNI splitting).                 |
 | **🗣️&nbsp; Language**                  | 12 UI languages (including RTL Arabic) and 22 TikTok site languages via documented `default_lang` cookie, `Accept-Language` and `navigator.language`.                                                                                                                                                    |
 | **💾&nbsp; Backups &amp; resilience**  | JSON settings export/import (no cookies/chats/passwords), 8 daily auto-backups, backoff retries, renderer crash recovery, safe mode after 2 crashes, battery saver and GitHub Releases self-updater.                                                                                                     |
 | **🛡️&nbsp; Privacy**                   | Clear breakdown of local storage with per-item deletion, sanitized diagnostics and detailed action/event logs (without cookies, tokens, chat contents or passwords) with one-click export, license list and an honest "not affiliated with TikTok" notice.                                               |
@@ -119,15 +119,18 @@ setting cards sit on the right, and header search filters every section at once.
 
 TikTok derives a lot from where a request comes from. The **Region** section in
 Settings changes what the browser tells the site — `Accept-Language`, the
-language in `navigator`, the `Intl`/`Date` timezone and geolocation coordinates —
-and can route the session through a proxy you provide.
+language in `navigator`, the `Intl`/`Date` timezone, geolocation coordinates,
+the `store-country-code` cookie and TikTok's web client region context — so the
+recommendation feed adapts to the selected country even when the site UI
+language or proxy location differs, and can route the session through a proxy
+you provide.
 
 On first launch an MD3 **setup wizard** opens: pick the interface language, flip
 the “Use a proxy” switch or enable the experimental DPI bypass. You can skip it
 and reopen it later from the Region section or the command palette.
 
-- Presets: Kazakhstan, Armenia, Georgia, Turkey, Serbia, UAE, Israel, USA,
-  Germany, Netherlands, UK, Poland.
+- Presets: 230 countries and territories worldwide (with instant search in the
+  dropdown and continent submenus in “View → Region” and the tray).
 - The proxy field accepts `socks5://host:port`, `http://host:port` and
   `http://user:pass@host:port`. It applies to the whole TikTok session, including
   OAuth windows.
@@ -231,7 +234,7 @@ window's session, so sign-in, theme and conversations are already there.
 - **Close the panel** with the speech-bubble button in the title bar,
   <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> or <kbd>Esc</kbd>.
 - **Theme, font and cosmetics** — the same rules apply to the panel as to the
-  feed: MD3 Expressive palette, light/dark theme, typography and hidden app
+  feed: MD3 Expressive palette, dark or System theme, typography and hidden app
   promos. Toggles in Tweaks affect the side chat too.
 - The site's global navigation and header are hidden inside the panel:
   otherwise only a narrow strip would remain for the conversation list. Links

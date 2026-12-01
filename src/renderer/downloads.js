@@ -70,12 +70,17 @@ function updateRow(row, entry) {
 
   const percent = entry.state === 'completed' ? 100 : Number(entry.percent) || 0;
   const clamped = Math.max(0, Math.min(100, percent));
+  const indeterminate = entry.state === 'progressing' && !(entry.totalBytes > 0);
   const bar = row.querySelector('.manager-bar');
   const fill = bar?.querySelector('span');
   if (fill) fill.style.width = `${clamped}%`;
+  if (bar) {
+    bar.setAttribute('aria-label', entry.name || '');
+    if (indeterminate) bar.removeAttribute('aria-valuenow');
+    else bar.setAttribute('aria-valuenow', String(clamped));
+  }
   window.octoProgress?.attachLinear(bar, {
-    mode:
-      entry.state === 'progressing' && !(entry.totalBytes > 0) ? 'indeterminate' : 'determinate',
+    mode: indeterminate ? 'indeterminate' : 'determinate',
     value: clamped / 100,
     active: entry.state === 'progressing',
     strokeWidth: 3.4,
@@ -103,6 +108,7 @@ function rowFor(entry) {
 
   const name = document.createElement('span');
   name.className = 'manager-name';
+  name.dataset.i18nSkip = '1';
 
   const status = document.createElement('span');
   status.className = 'manager-status';
@@ -111,6 +117,9 @@ function rowFor(entry) {
 
   const bar = document.createElement('div');
   bar.className = 'manager-bar';
+  bar.setAttribute('role', 'progressbar');
+  bar.setAttribute('aria-valuemin', '0');
+  bar.setAttribute('aria-valuemax', '100');
   const fill = document.createElement('span');
   bar.append(fill);
 
@@ -127,13 +136,20 @@ function render() {
     if (node.dataset?.id) existing.set(node.dataset.id, node);
   }
   const nextNodes = [];
+  const reusedIds = new Set();
   for (const entry of downloads) {
     const reused = existing.get(entry.id);
     if (reused) {
+      reusedIds.add(entry.id);
       updateRow(reused, entry);
       nextNodes.push(reused);
     } else {
       nextNodes.push(rowFor(entry));
+    }
+  }
+  for (const [id, node] of existing) {
+    if (!reusedIds.has(id)) {
+      node.querySelector('.manager-bar')?.__octoProgress?.destroy();
     }
   }
   list.replaceChildren(...nextNodes);

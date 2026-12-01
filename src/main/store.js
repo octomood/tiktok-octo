@@ -20,18 +20,25 @@ function readState() {
 }
 
 function writeState(patch) {
+  const file = statePath();
+  const tmp = `${file}.${process.pid}.tmp`;
   try {
     const next = { ...readState(), ...patch };
-    const file = statePath();
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     // В состоянии лежит адрес прокси с паролем: файл — только для владельца.
-    fs.writeFileSync(file, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
     try {
-      fs.chmodSync(file, 0o600);
+      fs.chmodSync(tmp, 0o600);
     } catch {
       /* Windows и файловые системы без прав доступа */
     }
+    fs.renameSync(tmp, file);
   } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* временный файл мог не создаться */
+    }
     logger.warn('store', 'writeState failed', err?.message);
   }
 }

@@ -843,10 +843,12 @@ function ensureView() {
   wc.on('dom-ready', () => {
     logger.debug('chat', 'dom-ready', { url: logger.sanitizeUrl(wc.getURL()) });
     applyChatStyles(wc);
+    require('./player').applyChat();
   });
   wc.on('did-finish-load', () => {
     logger.info('chat', 'did-finish-load', { url: logger.sanitizeUrl(wc.getURL()) });
     applyChatStyles(wc);
+    require('./player').applyChat();
     scheduleFit(view);
     if (isChatPanelUrl(wc.getURL())) scheduleDomDiagnostic(wc, 'chat');
   });
@@ -884,6 +886,7 @@ function ensureView() {
       );
       injectPanelFrameStyles(wc);
       cosmetics.injectFrameStyles(wc).catch(() => {});
+      require('./player').applyChat();
       if (ctx.chatView === view && ctx.chatOpen) scheduleFit(view, { immediate: false });
     }
   });

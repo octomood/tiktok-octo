@@ -39,6 +39,8 @@ function sync() {
   const saved = readSettings();
   ctx.idlePause = saved.idlePause;
   ctx.keepAwake = saved.keepAwake;
+  if (ctx.idlePause === 0) pausedByUs = false;
+  syncBlocker();
 }
 
 function save(patch) {
@@ -51,8 +53,8 @@ function pauseForIdle() {
   if (!wc || wc.isDestroyed()) return;
   wc.executeJavaScript(
     `(() => {
-       document.querySelectorAll('video').forEach((video) => {
-         if (!video.paused) video.pause();
+       document.querySelectorAll('video, audio').forEach((node) => {
+         if (!node.paused) node.pause();
        });
        return true;
      })()`,
@@ -131,7 +133,22 @@ function toggleKeepAwake() {
   pushState();
 }
 
+function stop() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+  if (blocker !== null) {
+    try {
+      if (powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
+    } catch {
+      /* блокировка уже снята системой */
+    }
+    blocker = null;
+  }
+}
+
 sync();
 start();
 
-module.exports = { setIdlePause, toggleKeepAwake, sync };
+module.exports = { setIdlePause, toggleKeepAwake, sync, stop };

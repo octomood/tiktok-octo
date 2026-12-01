@@ -24,6 +24,7 @@ const MAX_RELOADS = 3;
 const RELOAD_COOLDOWN_MS = 10 * 60 * 1000;
 
 let running = false;
+let initialized = false;
 let safeMode = false;
 let memoryTimer = null;
 let memoryCheckBusy = false;
@@ -68,6 +69,8 @@ function markCleanExit() {
 
 /** Вызывается один раз при старте, до создания окна. */
 function init() {
+  if (initialized) return;
+  initialized = true;
   const saved = readGuard();
   let failures = Math.max(0, Number(saved.failures) || 0);
   if (saved.running === true) failures += 1;
@@ -179,6 +182,13 @@ function updatePower() {
   applyEco();
 }
 
+function sync() {
+  const state = readState();
+  ctx.ecoOnBattery = state.ecoOnBattery !== false;
+  ctx.memoryGuard = state.memoryGuard !== false;
+  applyEco();
+}
+
 function setEcoOnBattery(value) {
   ctx.ecoOnBattery = value !== false;
   writeState({ ecoOnBattery: ctx.ecoOnBattery });
@@ -222,7 +232,7 @@ function isPlayingVideo(wc) {
   }
   const check = wc
     .executeJavaScript(
-      'Array.from(document.querySelectorAll("video")).some((v) => !v.paused && !v.ended && v.readyState >= 2)',
+      'Array.from(document.querySelectorAll("video, audio")).some((v) => !v.paused && !v.ended && v.readyState >= 2)',
       true,
     )
     .then(Boolean)
@@ -279,6 +289,7 @@ function startMemoryGuard() {
 
 module.exports = {
   init,
+  sync,
   markCleanExit,
   isSafeMode,
   setSafeMode,

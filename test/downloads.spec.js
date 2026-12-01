@@ -162,6 +162,85 @@ test('авто-имя файла при загрузке и счётчик пр�
     await expect.poll(downloaded).toContain('Chat s Aney.mp4');
     expect(downloaded()).not.toContain('Moy rolik.mp4');
 
+    // Пауза активной загрузки освобождает слот очереди, а showInFolder работает после очистки items.
+    const queueAndPath = await app.evaluate(
+      ({ shell }, paths) => {
+        const req =
+          process.mainModule?.require || process.getBuiltinModule('module').createRequire(paths.dl);
+        const downloads = req(paths.dl);
+        const { ctx } = req(paths.ctx);
+        const makeItem = (name, savePath) => {
+          const handlers = new Map();
+          return {
+            paused: false,
+            resumed: false,
+            getFilename: () => name,
+            getTotalBytes: () => 1024,
+            getReceivedBytes: () => 512,
+            getSavePath: () => savePath,
+            setSavePath: () => {},
+            setSaveDialogOptions: () => {},
+            pause() {
+              this.paused = true;
+            },
+            resume() {
+              this.resumed = true;
+            },
+            on(ev, fn) {
+              handlers.set(ev, fn);
+            },
+            once(ev, fn) {
+              handlers.set(ev, fn);
+            },
+            emit(ev, ...args) {
+              handlers.get(ev)?.(...args);
+            },
+          };
+        };
+
+        downloads.clearFinished();
+        downloads.setAuto(false);
+        downloads.setLimit(1);
+        const first = makeItem('q1.mp4', '/tmp/q1.mp4');
+        const second = makeItem('q2.mp4', '/tmp/q2.mp4');
+        downloads.handle(first);
+        downloads.handle(second);
+        const firstEntry = ctx.downloads.find((d) => d.name === 'q1.mp4');
+        const secondEntry = ctx.downloads.find((d) => d.name === 'q2.mp4');
+        const queuedInitially = secondEntry.state === 'queued';
+
+        downloads.pause(firstEntry.id);
+        const secondAfterPause = secondEntry.state;
+
+        second.emit('done', null, 'completed');
+        let revealed = '';
+        const origShow = shell.showItemInFolder;
+        shell.showItemInFolder = (p) => {
+          revealed = p;
+        };
+        try {
+          downloads.showInFolder(secondEntry.id);
+        } finally {
+          shell.showItemInFolder = origShow;
+          downloads.setAuto(true);
+          downloads.setLimit(2);
+          downloads.cancel(firstEntry.id);
+          downloads.clearFinished();
+        }
+        return { queuedInitially, secondAfterPause, resumed: second.resumed, revealed };
+      },
+      {
+        dl: path.join(__dirname, '..', 'src', 'main', 'downloads'),
+        ctx: path.join(__dirname, '..', 'src', 'main', 'app-context'),
+      },
+    );
+    expect(queueAndPath).toEqual({
+      queuedInitially: true,
+      secondAfterPause: 'progressing',
+      resumed: true,
+      revealed: '/tmp/q2.mp4',
+    });
+
     // --- Счётчик рекламы ----------------------------------------------------
     await page.evaluate(() => window.octo.cmd('adsSkip'));
     await expect.poll(() => site.evaluate(() => typeof window.__octoAds)).toBe('object');

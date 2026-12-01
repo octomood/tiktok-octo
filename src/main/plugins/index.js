@@ -47,6 +47,8 @@ let busy = null;
 let devRecords = [];
 let devWatcher = null;
 let devWatchTimer = null;
+let devReloadInFlight = null;
+let devReloadQueued = false;
 const previewTimers = new Map();
 const PREVIEW_MS = Number(process.env.OCTO_PLUGIN_PREVIEW_MS) || 20000;
 
@@ -188,7 +190,11 @@ function installedView(record) {
         return {
           ...setting,
           value: '',
-          hasValue: Boolean(record.secrets && record.secrets[setting.key]),
+          hasValue: Boolean(
+            record.secrets &&
+            Object.hasOwn(record.secrets, setting.key) &&
+            record.secrets[setting.key],
+          ),
         };
       }
       return {
@@ -518,7 +524,7 @@ function trustNeedsAttention(trust) {
 function confirmRich(preview, { update = false, addedPermissions = [], trust = null } = {}) {
   const permissionItems = [...preview.permissions, ...preview.baseline];
   const securityOk = preview.report.verdict === 'safe';
-  const signed = preview.signature?.status === 'verified';
+  const signed = preview.signature === 'verified';
   const badges = [
     { label: 'Источник', value: sourceLabel(preview.source), tone: 'neutral' },
     {
@@ -686,10 +692,10 @@ async function loadRecord(record, { silent = false } = {}) {
   const loaded = await host.load(record);
   if (!loaded) {
     record.lastError = record.lastError || 'Не удалось запустить плагин';
-    if (!record.dev) state.set(record);
-  } else {
+    if (!record.dev) state.patch(record.id, { lastError: record.lastError });
+  } else if (!host.getHost(record.id)?.error) {
     record.lastError = '';
-    if (!record.dev) state.set(record);
+    if (!record.dev) state.patch(record.id, { lastError: '' });
   }
   return loaded;
 }
@@ -950,23 +956,57 @@ async function performUpdate(record, release, { auto = false } = {}) {
       return { ok: false, error: inspection.error };
     }
 
-    if (auto && inspection.report.verdict !== 'safe') {
+    const applied = applyInspection(inspection);
+    if (!applied.ok) {
+      if (!auto) await showError(applied.error, 'Обновление не установлено');
+      return applied;
+    }
+
+    const trust = compareUpdate(record, inspection);
+    const effectiveAdded = trust?.addedPermissions?.length ? trust.addedPermissions : added;
+    const effectiveHostsChanged = Boolean(trust?.addedHosts?.length || changedHosts);
+    const effectiveDowngrade =
+      Boolean(trust?.downgrade) ||
+      (record.signature === 'verified' && inspection.signature !== 'verified');
+
+    if (
+      auto &&
+      (inspection.report.verdict !== 'safe' ||
+        trust?.publisherChanged ||
+        effectiveAdded.length ||
+        effectiveHostsChanged ||
+        effectiveDowngrade)
+    ) {
       record.pendingUpdate = release.version;
       if (!record.dev) state.set(record);
       publishSummary();
-      toast(`«${record.name}»: обновление ждёт проверки предупреждений`);
-      return { ok: false, pending: true, error: 'Обновление содержит предупреждения' };
+      if (inspection.report.verdict !== 'safe') {
+        toast(`«${record.name}»: обновление ждёт проверки предупреждений`);
+      }
+      return {
+        ok: false,
+        pending: true,
+        error: trust?.publisherChanged
+          ? 'Обновление от другого издателя ждёт подтверждения'
+          : inspection.report.verdict !== 'safe'
+            ? 'Обновление содержит предупреждения'
+            : 'Обновление меняет разрешения и ждёт подтверждения',
+      };
     }
 
     if (!auto) {
       const preview = installer.preview(inspection, { source: 'registry', entry: release });
+      if (trust?.publisherChanged && !(await confirmPublisherChange(preview, trust))) {
+        return { ok: false, cancelled: true };
+      }
       const confirmed = await confirmInstall(preview, {
         update: true,
         addedPermissions: [
-          ...added,
-          ...(changedHosts ? ['networkHosts изменены'] : []),
-          ...(signatureDowngrade ? ['подпись больше не проверена'] : []),
+          ...effectiveAdded,
+          ...(effectiveHostsChanged ? ['networkHosts изменены'] : []),
+          ...(effectiveDowngrade ? ['подпись больше не проверена'] : []),
         ],
+        trust,
       });
       if (!confirmed) return { ok: false, cancelled: true };
     }
@@ -1124,7 +1164,7 @@ async function loadInstalled() {
   }
 }
 
-function loadDevPlugins() {
+function loadDevPlugins(previousById = new Map()) {
   const dir = process.env.OCTO_PLUGIN_DEV_DIR;
   if (!dir) return;
   let entries = [];
@@ -1155,15 +1195,21 @@ function loadDevPlugins() {
       }
     }
 
+    const previous = previousById.get(inspection.manifest.id) || null;
     const record = installer.installRecord(inspection, {
       source: 'dev',
       registryUrl: '',
-      previous: null,
+      previous,
     });
     record.dev = true;
     record.devDir = full;
     record.autoUpdate = false;
-    record.enabled = inspection.report.verdict !== 'blocked';
+    record.enabled =
+      inspection.report.verdict === 'blocked'
+        ? false
+        : previous
+          ? previous.enabled !== false
+          : true;
     record.lastError =
       inspection.report.verdict === 'blocked' ? 'Статическая проверка запретила запуск' : '';
     devRecords.push(record);
@@ -1194,11 +1240,26 @@ function watchDevPlugins(dir) {
 }
 
 async function reloadDevPlugins() {
-  await Promise.all(devRecords.map((record) => host.unload(record.id)));
-  devRecords = [];
-  loadDevPlugins();
-  publishSummary();
-  toast('Плагины разработки перезагружены');
+  if (devReloadInFlight) {
+    devReloadQueued = true;
+    return devReloadInFlight;
+  }
+  devReloadInFlight = (async () => {
+    try {
+      do {
+        devReloadQueued = false;
+        const previousById = new Map(devRecords.map((record) => [record.id, record]));
+        await Promise.all(devRecords.map((record) => host.unload(record.id)));
+        devRecords = [];
+        loadDevPlugins(previousById);
+      } while (devReloadQueued);
+      publishSummary();
+      toast('Плагины разработки перезагружены');
+    } finally {
+      devReloadInFlight = null;
+    }
+  })();
+  return devReloadInFlight;
 }
 
 async function setEnabled(id, enabled) {
@@ -1217,14 +1278,20 @@ async function setEnabled(id, enabled) {
     record.enabled = true;
     record.crashCount = 0;
     record.lastCrashAt = 0;
-    if (!record.dev) state.set(record);
+    if (!record.dev) {
+      state.patch(record.id, {
+        enabled: true,
+        crashCount: 0,
+        lastCrashAt: 0,
+      });
+    }
     const loaded = await loadRecord(record);
     publishSummary();
     if (!loaded) return { ok: false, error: record.lastError || 'Не удалось запустить' };
     toast(`Плагин «${record.name}» включён`);
   } else {
     record.enabled = false;
-    if (!record.dev) state.set(record);
+    if (!record.dev) state.patch(record.id, { enabled: false });
     await host.unload(id);
     toast(`Плагин «${record.name}» выключен`);
     publishSummary();
@@ -1345,7 +1412,7 @@ async function setPluginAutoUpdate(id, value) {
   const record = getRecord(id);
   if (!record) return { ok: false, error: 'Плагин не найден' };
   record.autoUpdate = Boolean(value);
-  if (!record.dev) state.set(record);
+  if (!record.dev) state.patch(record.id, { autoUpdate: record.autoUpdate });
   publishSummary();
   return { ok: true };
 }
@@ -1377,7 +1444,8 @@ function savePluginSetting(id, key, value) {
       }
     }
     record.secrets = secrets;
-    if (!record.dev) installer.saveRecord(record);
+    if (!record.dev) state.patch(record.id, { secrets });
+    host.updateSecrets(record.id, secrets);
     if (managerWindow.isOpen()) managerWindow.send(managerState());
     publishSummary();
     return { ok: true };
@@ -1595,18 +1663,23 @@ function init(options = {}) {
       const record = getRecord(id);
       if (record) {
         record.lastError = message;
+        const patchFields = { lastError: message };
         if (options.crash) {
           const now = Date.now();
           const recent = now - (record.lastCrashAt || 0) < 10 * 60 * 1000;
           record.crashCount = recent ? (record.crashCount || 0) + 1 : 1;
           record.lastCrashAt = now;
+          patchFields.crashCount = record.crashCount;
+          patchFields.lastCrashAt = now;
           if (record.crashCount >= 3) {
             record.enabled = false;
             record.lastError = 'Автоотключён после 3 падений подряд';
+            patchFields.enabled = false;
+            patchFields.lastError = record.lastError;
             setTimeout(() => host.unload(id).catch(() => {}), 0);
           }
         }
-        if (!record.dev) state.set(record);
+        if (!record.dev) state.patch(record.id, patchFields);
       }
       toast(`${record?.name || id}: ${record?.lastError || message}`);
       safePublish();

@@ -139,7 +139,8 @@ function cleanRegion(value) {
     // Диалог импорта обещает не импортировать пароли: адрес оставляем,
     // учётные данные из чужого файла отбрасываем.
     const proxy = stripProxyCredentials(value.proxy).slice(0, 300);
-    if (!proxy || /^(https?|socks4|socks5):\/\/\S+$/i.test(proxy)) result.proxy = proxy;
+    const { parseProxy } = require('./region');
+    if (!proxy || parseProxy(proxy).ok) result.proxy = proxy;
   }
   return result;
 }
@@ -242,7 +243,8 @@ function cleanSettings(raw) {
       continue;
     }
     if (key === 'themeMode') {
-      if (value === 'system' || value === 'dark' || value === 'light') result.themeMode = value;
+      if (value === 'system' || value === 'dark') result.themeMode = value;
+      else if (value === 'light') result.themeMode = 'dark';
       continue;
     }
     if (key === 'themePalette') {
@@ -441,10 +443,10 @@ function applyPluginSettings(patch) {
 function refreshLive() {
   const state = readState();
   const proxyBefore = ctx.region?.proxy;
-  const call = (module, method) => {
+  const call = (module, method, ...args) => {
     try {
       const loaded = require(module);
-      if (typeof loaded[method] === 'function') loaded[method]();
+      if (typeof loaded[method] === 'function') loaded[method](...args);
     } catch (err) {
       if (process.env.OCTO_DEBUG) console.warn(`[octo] refresh ${module}.${method}:`, err.message);
     }
@@ -485,6 +487,7 @@ function refreshLive() {
   call('./replies', 'sync');
   call('./focus', 'sync');
   call('./ads', 'sync');
+  call('./resilience', 'sync');
 
   setCosmeticsState(state.cosmetics || {});
   if ('themeAmoled' in state) {
@@ -505,7 +508,7 @@ function refreshLive() {
     call('./cosmetics', 'applyThemePalette', state.themePalette);
   }
   if (state.themeMode) {
-    call('./cosmetics', 'applyThemeMode', state.themeMode, { reload: false });
+    call('./cosmetics', 'applyThemeMode', state.themeMode);
   }
   call('./cosmetics', 'schedule');
   try {
@@ -513,7 +516,9 @@ function refreshLive() {
       require('./profiles').activePartition() || PARTITION,
     );
     require('./cosmetics').prepareTheme(ses);
-    require('./region').applySiteLanguageCookie(ses);
+    const region = require('./region');
+    region.applySiteLanguageCookie(ses, { clear: true }).catch(() => {});
+    region.applyRegionCookies(ses, { clear: true }).catch(() => {});
   } catch {
     /* тема и язык сайта применятся при следующей загрузке страницы */
   }
@@ -525,7 +530,7 @@ function refreshLive() {
 
   const wc = ctx.view?.webContents;
   if (wc && !wc.isDestroyed()) {
-    const zoom = clampNumber(state.zoomFactor, 0.5, 2);
+    const zoom = clampNumber(state.zoomFactor, 0.5, 3);
     wc.setZoomFactor(zoom === null ? 1 : zoom);
   }
   if (ctx.win && !ctx.win.isDestroyed()) {

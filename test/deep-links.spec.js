@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { test, expect } = require('@playwright/test');
+const { test, expect, _electron: electron } = require('@playwright/test');
 const {
   decodeArgument,
   targetFromArgv,
@@ -100,5 +100,52 @@ test('parseExecLine и readDesktopExec корректно разбирают .de
     expect(linkHandler.readDesktopExec(desktopFile)).toBe('/usr/bin/test-browser %U');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('deep-links takePending возвращает и сбрасывает отложенную ссылку до loadURL', async () => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'octo-deeplinks-'));
+  let app;
+  try {
+    app = await electron.launch({
+      args: [path.join(__dirname, '..'), '--no-sandbox'],
+      env: {
+        ...process.env,
+        OCTO_E2E: '1',
+        OCTO_USER_DATA: userData,
+        OCTO_HOME_URL: 'about:blank',
+      },
+    });
+    await app.firstWindow();
+    const ctxPath = path.join(__dirname, '..', 'src', 'main', 'app-context');
+    const deepLinksPath = path.join(__dirname, '..', 'src', 'main', 'deep-links');
+    const result = await app.evaluate(
+      (_electron, paths) => {
+        const req =
+          process.mainModule?.require || process.getBuiltinModule('module').createRequire(paths.dl);
+        const { ctx } = req(paths.ctx);
+        const deepLinks = req(paths.dl);
+        const savedView = ctx.view;
+        // Пока view недоступен, queueFrom держит ссылку в pending, а takePending забирает и очищает её.
+        ctx.view = null;
+        const accepted = deepLinks.queueFrom([
+          'app',
+          'tiktok-octo://open?url=https%3A%2F%2Fwww.tiktok.com%2F%40octo%2Fvideo%2F42',
+        ]);
+        const first = deepLinks.takePending();
+        const second = deepLinks.takePending();
+        ctx.view = savedView;
+        return { accepted, first, second };
+      },
+      { dl: deepLinksPath, ctx: ctxPath },
+    );
+    expect(result).toEqual({
+      accepted: true,
+      first: 'https://www.tiktok.com/@octo/video/42',
+      second: '',
+    });
+  } finally {
+    if (app) await app.close();
+    fs.rmSync(userData, { recursive: true, force: true });
   }
 });

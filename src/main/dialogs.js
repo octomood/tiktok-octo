@@ -153,6 +153,7 @@ function estimateStandaloneHeight(payload) {
     height += Math.min(260, (payload.rich.permissions?.length || 0) * 56);
     if (payload.rich.hosts?.length) height += 70;
     if (payload.rich.notices?.length) height += 80;
+    if (payload.rich.files?.length) height += 90;
   } else if (payload.detail) {
     const lines = String(payload.detail).split('\n').length;
     height += Math.min(340, Math.max(48, lines * 22));
@@ -193,10 +194,15 @@ function openSingleDialog(parent, options) {
   return new Promise((resolve) => {
     const token = `app-dlg-${nextToken++}`;
     let done = false;
+    let cleanupListeners = null;
 
     const finish = (responseIndex) => {
       if (done) return;
       done = true;
+      if (cleanupListeners) {
+        cleanupListeners();
+        cleanupListeners = null;
+      }
       const current = active;
       active = null;
 
@@ -225,6 +231,15 @@ function openSingleDialog(parent, options) {
     };
 
     if (canOverlay) {
+      const ownerWin = ctx.win;
+      const ownerWc = ownerWin.webContents;
+      const onParentGone = () => finish(fallbackIndex);
+      ownerWin.once('closed', onParentGone);
+      ownerWc.once('render-process-gone', onParentGone);
+      cleanupListeners = () => {
+        if (!ownerWin.isDestroyed()) ownerWin.removeListener('closed', onParentGone);
+        if (!ownerWc.isDestroyed()) ownerWc.removeListener('render-process-gone', onParentGone);
+      };
       active = { token, payload, fallbackIndex, finish, standaloneWin: null };
       setAppDialogOpen(true);
       try {
@@ -239,12 +254,14 @@ function openSingleDialog(parent, options) {
       return;
     }
 
+    const hasCodeFiles = Boolean(payload.rich?.files?.length);
     const modalParent = parent && !parent.isDestroyed() && parent.isVisible() ? parent : undefined;
     const dlgWin = new BrowserWindow(
       windowChrome.framelessOptions({
-        width: payload.rich ? 560 : 480,
+        width: hasCodeFiles ? 680 : payload.rich ? 560 : 480,
         height: estimateStandaloneHeight(payload),
-        resizable: false,
+        resizable: hasCodeFiles,
+        ...(hasCodeFiles ? { minWidth: 520, minHeight: 360 } : {}),
         maximizable: false,
         minimizable: false,
         fullscreenable: false,
@@ -265,13 +282,16 @@ function openSingleDialog(parent, options) {
 
     active = { token, payload, fallbackIndex, finish, standaloneWin: dlgWin };
     dlgWin.on('closed', () => finish(fallbackIndex));
+    dlgWin.webContents.once('render-process-gone', () => finish(fallbackIndex));
     dlgWin.once('ready-to-show', () => {
       if (!dlgWin.isDestroyed()) {
         dlgWin.show();
         dlgWin.focus();
       }
     });
-    dlgWin.loadFile(path.join(__dirname, '../renderer/dialog.html'));
+    dlgWin.loadFile(path.join(__dirname, '../renderer/dialog.html')).catch(() => {
+      finish(fallbackIndex);
+    });
   });
 }
 

@@ -164,6 +164,35 @@ test('таймер сна: затухание, стоп после видео и
     expect(saved.sleep.mode).toBe('videos');
     expect(saved.sleep.videos).toBe(2);
     expect(saved.sleep.fade).toBe(true);
+
+    // Одиночный ended не удваивается через capture + прямой обработчик, а preserveHalt держит паузу.
+    const endedAndHalt = await site.evaluate(() => {
+      const video = document.createElement('video');
+      let paused = false;
+      Object.defineProperty(video, 'paused', { configurable: true, get: () => paused });
+      video.pause = () => {
+        paused = true;
+      };
+      video.getBoundingClientRect = () => ({ width: 320, height: 568, top: 0, left: 0 });
+      document.body.append(video);
+
+      const beforeEnded = window.__octoPlayer.status().ended;
+      video.dispatchEvent(new window.Event('ended'));
+      const afterEnded = window.__octoPlayer.status().ended;
+
+      paused = false;
+      window.__octoPlayer.halt();
+      window.__octoPlayer.update({
+        sleepEndsAt: 0,
+        sleepVideosLeft: null,
+        sleepStopAtEnd: false,
+        preserveHalt: true,
+      });
+      const doneAfterPreserve = window.__octoPlayer.status().done;
+      video.remove();
+      return { endedDelta: afterEnded - beforeEnded, paused, doneAfterPreserve };
+    });
+    expect(endedAndHalt).toEqual({ endedDelta: 1, paused: true, doneAfterPreserve: true });
   } finally {
     if (app) await app.close();
     fs.rmSync(userData, { recursive: true, force: true });

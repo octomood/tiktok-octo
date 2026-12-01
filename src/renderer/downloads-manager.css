@@ -43,7 +43,7 @@ body.manager {
   flex-wrap: wrap;
   gap: 2px;
   padding: 3px;
-  border-radius: 9999px;
+  border-radius: 20px;
   background: var(--md-surface-container-low, #211d30);
 }
 
@@ -66,11 +66,13 @@ body.manager {
 }
 
 .manager-btn:first-child {
-  border-radius: 24px 6px 6px 24px;
+  border-start-start-radius: 24px;
+  border-end-start-radius: 24px;
 }
 
 .manager-btn:last-child {
-  border-radius: 6px 24px 24px 6px;
+  border-start-end-radius: 24px;
+  border-end-end-radius: 24px;
 }
 
 .manager-btn:only-child {
@@ -84,11 +86,13 @@ body.manager {
 }
 
 .manager-btn:first-child:hover {
-  border-radius: 24px 12px 12px 24px;
+  border-start-start-radius: 24px;
+  border-end-start-radius: 24px;
 }
 
 .manager-btn:last-child:hover {
-  border-radius: 12px 24px 24px 12px;
+  border-start-end-radius: 24px;
+  border-end-end-radius: 24px;
 }
 
 .manager-btn:active {

@@ -29,6 +29,8 @@ const ALIASES = {
 
 function handleShortcut(event, input) {
   if (input.type !== 'keyDown' || !ctx.view) return;
+  // Редактор клавиш ждёт любое сочетание: все клавиши идут напрямую в renderer.
+  if (ctx.keymapCapturing) return undefined;
   const run = (fn) => {
     event.preventDefault();
     fn();
@@ -36,12 +38,12 @@ function handleShortcut(event, input) {
 
   // Esc — не команда редактора: он закрывает то, что открыто сверху.
   if (input.key === 'Escape') {
-    // Редактор клавиш ждёт сочетание: Esc отменяет захват, панель остаётся.
-    if (ctx.keymapCapturing) {
-      return run(() => {});
-    }
     // Пипетка компонентов сама обрабатывает Esc в renderer.
     if (ctx.uiPickerActive) {
+      return undefined;
+    }
+    // Выпадающий список select сам закрывается по Esc без закрытия панели.
+    if (ctx.selectMenuOpen) {
       return undefined;
     }
     // Амбиентный режим и перерыв Focus выходят по Esc первыми.
@@ -69,6 +71,7 @@ function handleShortcut(event, input) {
     if (ctx.find.open) return run(() => handleCommand('findClose'));
     if (ctx.popover) return run(() => setPopover(null));
     if (ctx.pluginsOpen) return run(() => handleCommand('pluginsClose'));
+    if (ctx.panelOpen && ctx.panelSearchActive) return undefined;
     if (ctx.panelOpen) return run(() => handleCommand('panel'));
     if (ctx.chatOpen) return run(() => handleCommand('chat'));
     if (ctx.barOnly) return run(() => handleCommand('barExit'));
@@ -83,6 +86,11 @@ function handleShortcut(event, input) {
     if (keymap.commandFor(keymap.acceleratorOf(input)) === 'palette') {
       return run(() => handleCommand('palette'));
     }
+    return undefined;
+  }
+
+  // Модальные диалоги и мастер первого запуска не должны пропускать глобальные хоткеи.
+  if (ctx.welcome?.open || ctx.appDialogOpen || ctx.pluginDialogOpen) {
     return undefined;
   }
 

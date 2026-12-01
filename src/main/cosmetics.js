@@ -1776,10 +1776,17 @@ function settings() {
   return value && typeof value === 'object' ? value : {};
 }
 
+function normalizeThemeMode(mode) {
+  return mode === 'system' ? 'system' : 'dark';
+}
+
 function getThemeMode() {
-  const saved = readState().themeMode;
-  if (saved === 'system' || saved === 'dark' || saved === 'light') return saved;
-  return settings()['dark-theme'] === false ? 'light' : 'dark';
+  return normalizeThemeMode(readState().themeMode);
+}
+
+/** Тёмная ли сейчас оболочка приложения. Сайт TikTok может быть светлым отдельно. */
+function isThemeDark() {
+  return getThemeMode() === 'system' ? Boolean(nativeTheme.shouldUseDarkColors) : true;
 }
 
 function getThemePalette() {
@@ -1819,7 +1826,7 @@ function isEffectiveAmoled() {
 }
 
 function getThemePayload() {
-  const dark = isEnabled('dark-theme');
+  const dark = isThemeDark();
   const amoled = dark && getThemeAmoled();
   const palette = getThemePalette();
   const custom = getThemeCustom();
@@ -1839,6 +1846,7 @@ function getThemePayload() {
 
 function syncThemeContext() {
   const payload = getThemePayload();
+  ctx.themeDark = payload.dark;
   ctx.themeTokens = payload.tokens;
   ctx.themeRainbowTokens = payload.rainbowTokens;
   return payload;
@@ -1869,19 +1877,12 @@ function broadcastTheme() {
 }
 
 function effectiveSettings() {
-  const base = settings();
-  const mode = getThemeMode();
-  const dark = mode === 'system' ? Boolean(nativeTheme.shouldUseDarkColors) : mode === 'dark';
-  return { ...base, 'dark-theme': dark };
+  return { ...settings() };
 }
 
 function isEnabled(id) {
   const rule = RULES.find((candidate) => candidate.id === id);
   if (!rule) return false;
-  if (id === 'dark-theme') {
-    const mode = getThemeMode();
-    return mode === 'system' ? Boolean(nativeTheme.shouldUseDarkColors) : mode === 'dark';
-  }
   const saved = settings()[id];
   return saved === undefined ? rule.default : saved === true;
 }
@@ -2014,42 +2015,18 @@ function schedule(delay = 300) {
   }, delay);
 }
 
-function applyThemeMode(mode, { reload = true } = {}) {
-  const nextMode = mode === 'system' || mode === 'light' || mode === 'dark' ? mode : 'dark';
-  const prevDark = isEnabled('dark-theme');
+function applyThemeMode(mode) {
+  const nextMode = normalizeThemeMode(mode);
   try {
     nativeTheme.themeSource = nextMode;
   } catch {
     /* в раннем тесте nativeTheme может быть недоступен */
   }
-  const nextDark =
-    nextMode === 'system' ? Boolean(nativeTheme.shouldUseDarkColors) : nextMode === 'dark';
 
   ctx.themeMode = nextMode;
-  writeState({
-    themeMode: nextMode,
-    cosmetics: { ...settings(), 'dark-theme': nextDark },
-  });
-  setCosmeticsState(effectiveSettings());
-  syncThemeContext();
-  apply();
-  const chatWc = ctx.chatView?.webContents;
-  if (chatWc && !chatWc.isDestroyed()) apply(chatWc);
-
-  if (reload && nextDark !== prevDark) {
-    autoTheme.setMd3Enabled(isEnabled('md3-design'));
-    const views = [ctx.view?.webContents, chatWc].filter((wc) => wc && !wc.isDestroyed());
-    for (const wc of views) autoTheme.setEnabled(wc, nextDark).catch(() => {});
-    const ses = ctx.view?.webContents?.session || ctx.chatView?.webContents?.session;
-    syncThemeCookies(ses, nextDark).finally(() => {
-      for (const wc of views) {
-        if (!wc.isDestroyed()) wc.reload();
-      }
-    });
-  } else {
-    pushState();
-  }
+  writeState({ themeMode: nextMode });
   broadcastTheme();
+  pushState();
   if (onChange) onChange();
   return nextMode;
 }
@@ -2133,7 +2110,7 @@ function initThemeListener() {
     nativeTheme.themeSource = getThemeMode();
     nativeTheme.on('updated', () => {
       if (getThemeMode() !== 'system') return;
-      applyThemeMode('system', { reload: true });
+      applyThemeMode('system');
     });
   } catch {
     /* тестовая среда */
@@ -2145,8 +2122,27 @@ function toggle(id) {
   if (!rule) return false;
 
   if (id === 'dark-theme') {
+    // Переключатель «Тёмная тема везде» относится к сайту TikTok и панели чата,
+    // но не меняет тему оболочки приложения.
     const nextDark = !isEnabled('dark-theme');
-    applyThemeMode(nextDark ? 'dark' : 'light', { reload: true });
+    writeState({ cosmetics: { ...settings(), 'dark-theme': nextDark } });
+    setCosmeticsState(effectiveSettings());
+    apply();
+    const chatWc = ctx.chatView?.webContents;
+    if (chatWc && !chatWc.isDestroyed()) apply(chatWc);
+
+    autoTheme.setMd3Enabled(isEnabled('md3-design'));
+    const views = [ctx.view?.webContents, chatWc].filter((wc) => wc && !wc.isDestroyed());
+    for (const wc of views) autoTheme.setEnabled(wc, nextDark).catch(() => {});
+    const ses = ctx.view?.webContents?.session || ctx.chatView?.webContents?.session;
+    syncThemeCookies(ses, nextDark).finally(() => {
+      for (const wc of views) {
+        if (!wc.isDestroyed()) wc.reload();
+      }
+    });
+
+    pushState();
+    if (onChange) onChange();
     return nextDark;
   }
 

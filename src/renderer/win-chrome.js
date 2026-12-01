@@ -7,6 +7,12 @@
   const api = window.octoWindow;
   if (!api) return;
 
+  for (const type of ['dragover', 'drop']) {
+    document.addEventListener(type, (event) => {
+      event.preventDefault();
+    });
+  }
+
   document.body.classList.add('octo-frameless');
 
   const sync = (state) => {

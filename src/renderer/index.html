@@ -10,6 +10,7 @@
     <link rel="icon" href="assets/octo-logo-mark.png" />
     <link rel="stylesheet" href="fonts.css" />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="md3-select.css" />
     <link rel="stylesheet" href="plugins.css" />
     <link rel="stylesheet" href="app-dialog.css" />
   </head>
@@ -2576,7 +2577,6 @@
                 <select id="themeModeSelect" class="panel-select" aria-label="Тема оформления">
                   <option value="system">Как в системе</option>
                   <option value="dark">Тёмная</option>
-                  <option value="light">Светлая</option>
                 </select>
               </div>
               <button
@@ -3904,6 +3904,11 @@
                 <label class="panel-row-label" for="regionSelect">Страна</label>
                 <select id="regionSelect" class="panel-select" aria-label="Страна региона"></select>
               </div>
+              <p class="panel-note">
+                Подстраивает язык запросов, часовой пояс, геолокацию и регион ленты TikTok под
+                выбранную страну. Для смены IP и отвязки от истории аккаунта используйте прокси или
+                отдельный профиль.
+              </p>
               <div class="panel-field">
                 <label class="panel-field-label" for="regionProxy">Прокси для смены IP</label>
                 <input
@@ -4352,7 +4357,7 @@
                 <span class="switch" aria-hidden="true"></span>
               </button>
               <p class="panel-note" id="ecoNote"></p>
-              <label class="panel-row panel-row--static" for="uiScaleSelect">
+              <div class="panel-row panel-row--static">
                 <span class="panel-row-label">Масштаб интерфейса</span>
                 <select id="uiScaleSelect" class="panel-select" aria-label="Масштаб интерфейса">
                   <option value="0.8">80 %</option>
@@ -4362,11 +4367,11 @@
                   <option value="1.25">125 %</option>
                   <option value="1.5">150 %</option>
                 </select>
-              </label>
+              </div>
               <p class="panel-note">
                 Масштаб полосы, панели и диалогов. Масштаб сайта меняется отдельно: Ctrl +/−.
               </p>
-              <label class="panel-row panel-row--static" for="uiFontSelect">
+              <div class="panel-row panel-row--static">
                 <span class="panel-row-label">Шрифт интерфейса</span>
                 <select id="uiFontSelect" class="panel-select" aria-label="Шрифт интерфейса">
                   <option value="google-sans-medium">Google Sans Medium</option>
@@ -4375,7 +4380,7 @@
                   <option value="custom-name">Свой шрифт (название)</option>
                   <option value="custom-file">Свой файл шрифта</option>
                 </select>
-              </label>
+              </div>
               <div class="panel-field" id="uiFontCustomNameRow" hidden>
                 <div class="panel-field-row">
                   <input
@@ -4786,7 +4791,7 @@
                   <h3>Безопасность</h3>
                   <label class="plugins-setting-row">
                     <span>
-                      <strong>Разрешать неподписанные плагины</strong>
+                      <strong id="labelAllowUnsigned">Разрешать неподписанные плагины</strong>
                       <small
                         >Подписанные плагины помечаются как проверенные. Неподписанные ставятся
                         только после подтверждения.</small
@@ -4798,11 +4803,12 @@
                       role="switch"
                       tabindex="0"
                       aria-checked="false"
+                      aria-labelledby="labelAllowUnsigned"
                     ></span>
                   </label>
                   <label class="plugins-setting-row">
                     <span>
-                      <strong>Только подписанные плагины</strong>
+                      <strong id="labelRequireSignatures">Только подписанные плагины</strong>
                       <small
                         >Строгий режим: установка и обновление плагинов без действительной подписи
                         запрещены.</small
@@ -4814,6 +4820,7 @@
                       role="switch"
                       tabindex="0"
                       aria-checked="false"
+                      aria-labelledby="labelRequireSignatures"
                     ></span>
                   </label>
                   <p class="panel-note">
@@ -4885,6 +4892,9 @@
             placeholder="Команда или действие…"
             spellcheck="false"
             autocomplete="off"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="paletteList"
             aria-label="Поиск команды"
           />
           <kbd class="palette-esc">Esc</kbd>
@@ -5135,7 +5145,15 @@
       </div>
     </div>
 
-    <div class="chat-resize" id="chatResize" hidden></div>
+    <div
+      class="chat-resize"
+      id="chatResize"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Изменить ширину чата"
+      tabindex="0"
+      hidden
+    ></div>
 
     <script src="i18n-dom.js"></script>
     <script src="theme-sync.js"></script>

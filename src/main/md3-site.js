@@ -2813,8 +2813,8 @@ function syncScript(dark = true, amoled = false) {
     const FG = '${FG_ATTR}';
     const CHAT_LAYOUT = '${CHAT_LAYOUT_ATTR}';
     const PROBE = '${PROBE_ATTR}';
-    const MODE = '${mode}';
-    const AMOLED = ${useAmoled ? 'true' : 'false'};
+    let MODE = '${mode}';
+    let AMOLED = ${useAmoled ? 'true' : 'false'};
 
     const setAttrIfDiff = (el, name, value) => {
       if (el.getAttribute(name) !== value) el.setAttribute(name, value);
@@ -3360,9 +3360,9 @@ function syncScript(dark = true, amoled = false) {
       ).trim();
       return (
         !itemE2e.startsWith('nav-') &&
-        (/^(?:expand|collapse)\s*sidebar$/i.test(itemLabel) ||
-          /^(?:развернуть|свернуть)\s+боковую\s+панель$/i.test(itemLabel) ||
-          /(?:развернуть|свернуть)\s+боковую|(?:expand|collapse)\s*side\s*bar/i.test(toggleHint) ||
+        (/^(?:expand|collapse)\\s*sidebar$/i.test(itemLabel) ||
+          /^(?:развернуть|свернуть)\\s+боковую\\s+панель$/i.test(itemLabel) ||
+          /(?:развернуть|свернуть)\\s+боковую|(?:expand|collapse)\\s*side\\s*bar/i.test(toggleHint) ||
           /(?:side[-_]?nav|sidebar)[-_]?(?:toggle|collapse|expand)|(?:toggle|collapse|expand)[-_]?(?:side[-_]?nav|sidebar)/i.test(
             itemClass + ' ' + itemE2e,
           ))
@@ -6473,8 +6473,12 @@ function syncScript(dark = true, amoled = false) {
     };
 
     const apply = () => {
-      const curMode = window.__octoMd3 ? window.__octoMd3.mode : MODE;
-      const curAmoled = window.__octoMd3 ? Boolean(window.__octoMd3.amoled) : AMOLED;
+      if (window.__octoMd3) {
+        MODE = window.__octoMd3.mode;
+        AMOLED = Boolean(window.__octoMd3.amoled);
+      }
+      const curMode = MODE;
+      const curAmoled = AMOLED;
       const root = document.documentElement;
       if (root && root.getAttribute(ATTR) !== curMode) {
         root.setAttribute(ATTR, curMode);

@@ -323,6 +323,13 @@ test('полноэкранный режим: смена src внутри одн�
     await expect
       .poll(() => site.evaluate(() => document.fullscreenElement?.id || null))
       .toBe('browseWrap');
+
+    // Смена языка сразу обновляет подписи уже смонтированных кнопок полноэкранной навигации.
+    await site.evaluate(() =>
+      window.__octoFullscreenNav.updateLabels({ prev: 'Previous video', next: 'Next video' }),
+    );
+    await expect(site.locator('#octo-fs-prev')).toHaveAttribute('aria-label', 'Previous video');
+    await expect(site.locator('#octo-fs-next')).toHaveAttribute('aria-label', 'Next video');
   } finally {
     if (app) await app.close();
     fs.rmSync(userData, { recursive: true, force: true });

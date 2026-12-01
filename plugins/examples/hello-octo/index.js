@@ -1,7 +1,6 @@
 'use strict';
 
 /**
-/**
  * Пример плагина TikTok Octo.
  *
  * Здесь нет Node, require, fetch и eval — только мост window.octo. Плагин
@@ -16,11 +15,14 @@ let styleInjected = false;
 async function injectStyle() {
   if (styleInjected) return;
   styleInjected = true;
-  await octo.page.injectCSS(`
+  await octo.page.setCSS(
+    'hello-accent',
+    `
     html[data-octo-hello-accent] [data-e2e="recommend-list-item-container"] {
       box-shadow: inset 0 -2px 0 rgba(255, 179, 193, 0.35);
     }
-  `);
+  `,
+  );
 }
 
 async function syncAccent() {
@@ -83,6 +85,8 @@ octo.onPageReady(async ({ url }) => {
 });
 
 octo.onDeactivate(async () => {
+  styleInjected = false;
+  await octo.page.removeCSS('hello-accent').catch(() => {});
   await octo.commands.remove('hello').catch(() => {});
   await octo.ui.removePanelRow('count-videos').catch(() => {});
   await octo.page
